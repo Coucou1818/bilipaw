@@ -2,7 +2,8 @@ use gpui::prelude::FluentBuilder;
 use gpui::*;
 use pili_bili::format_count;
 
-use crate::components::miuix::{glass_pill, miuix_card};
+use crate::components::icons::{miuix_icon, MiuixIcon};
+use crate::components::miuix::{glass_pill, miuix_card, miuix_chip};
 use crate::covers::generate_cover;
 use crate::state::{FeedSource, PiliApp, Route};
 
@@ -96,22 +97,21 @@ pub fn render_home_page(
                             .child(
                                 div()
                                     .id("home-login-dismiss")
-                                    .w(px(22.0))
-                                    .h(px(22.0))
-                                    .rounded_full()
+                                    .w(px(24.0))
+                                    .h(px(24.0))
+                                    .rounded(px(8.0))
                                     .hover(|s| s.bg(t.bg_card_hover))
+                                    .active(|s| s.bg(t.bg_elevated))
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .text_size(px(13.0))
-                                    .text_color(t.text_muted)
                                     .cursor_pointer()
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.dismiss_login_banner = true;
                                         this.save_settings();
                                         cx.notify();
                                     }))
-                                    .child("×"),
+                                    .child(miuix_icon(MiuixIcon::Close, 12.5, t.text_muted)),
                             ),
                     ),
             )
@@ -130,12 +130,13 @@ pub fn render_home_page(
                             .flex()
                             .items_center()
                             .gap(px(8.0))
+                            .child(miuix_icon(MiuixIcon::Search, 15.0, t.accent_blue))
                             .child(
                                 div()
                                     .text_size(px(13.5))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(t.text_primary)
-                                    .child(format!("🔍 搜索结果：「{q}」")),
+                                    .child(format!("搜索结果：「{q}」")),
                             )
                             .child(
                                 div()
@@ -148,11 +149,15 @@ pub fn render_home_page(
                     .child(
                         div()
                             .id("btn-back-rcmd")
+                            .h(px(30.0))
                             .px(px(12.0))
-                            .py(px(5.0))
                             .rounded(px(10.0))
                             .bg(t.bg_elevated)
                             .hover(|s| s.bg(t.bg_card_hover))
+                            .active(|s| s.opacity(0.84))
+                            .flex()
+                            .items_center()
+                            .gap(px(5.0))
                             .text_size(px(12.0))
                             .text_color(t.text_primary)
                             .cursor_pointer()
@@ -161,7 +166,8 @@ pub fn render_home_page(
                                 this.search_query.clear();
                                 this.load_home_feed(false, cx);
                             }))
-                            .child("← 返回推荐"),
+                            .child(miuix_icon(MiuixIcon::ArrowLeft, 13.0, t.text_primary))
+                            .child("返回推荐"),
                     ),
             )
         })
@@ -197,11 +203,15 @@ pub fn render_home_page(
                     .child(
                         div()
                             .id("banner-action")
-                            .px(px(12.0))
-                            .py(px(6.0))
+                            .h(px(32.0))
+                            .px(px(13.0))
                             .rounded(px(10.0))
                             .bg(t.nav_active_bg)
-                            .hover(|s| s.opacity(0.85))
+                            .hover(|s| s.opacity(0.88))
+                            .active(|s| s.opacity(0.78))
+                            .flex()
+                            .items_center()
+                            .gap(px(5.0))
                             .text_size(px(12.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(t.nav_active_fg)
@@ -212,16 +222,17 @@ pub fn render_home_page(
                                 Route::Bangumi => this.load_bangumi_ranking(cx),
                                 _ => this.open_local_file_dialog(cx),
                             }))
+                            .child(miuix_icon(MiuixIcon::Refresh, 13.0, t.nav_active_fg))
                             .child(match app.route {
                                 Route::Popular => "下一页热门",
-                                Route::Weekly => "↻ 刷新期数",
-                                Route::Bangumi => "↻ 刷新番剧榜",
+                                Route::Weekly => "刷新期数",
+                                Route::Bangumi => "刷新番剧榜",
                                 _ => "打开本地视频",
                             }),
                     ),
             )
         })
-        // Weekly Series Number Selector Strip
+        // Weekly Series Number Selector Strip (Unified Miuix Chips)
         .when(app.route == Route::Weekly && !app.weekly_series.is_empty(), |d| {
             d.child(
                 div()
@@ -234,42 +245,22 @@ pub fn render_home_page(
                     .children(app.weekly_series.iter().take(18).map(|s| {
                         let num = s.number;
                         let active = app.selected_weekly_num == num;
-                        div()
-                            .id(SharedString::from(format!("wk-{num}")))
-                            .flex_shrink_0()
-                            .h(px(30.0))
-                            .px(px(12.0))
-                            .rounded(px(12.0))
-                            .bg(if active { t.nav_active_bg } else { t.bg_surface })
-                            .border_1()
-                            .border_color(if active {
-                                t.accent_blue.opacity(0.6)
-                            } else {
-                                t.border_subtle
-                            })
-                            .hover(|st| st.bg(t.bg_card_hover))
-                            .flex()
-                            .items_center()
-                            .text_size(px(11.5))
-                            .font_weight(if active {
-                                FontWeight::SEMIBOLD
-                            } else {
-                                FontWeight::NORMAL
-                            })
-                            .text_color(if active {
-                                t.nav_active_fg
-                            } else {
-                                t.text_secondary
-                            })
-                            .cursor_pointer()
-                            .on_click(cx.listener(move |this, _, _, cx| {
+                        miuix_chip(
+                            SharedString::from(format!("wk-{num}")),
+                            None,
+                            format!("第{num}期"),
+                            active,
+                            false,
+                            t,
+                            cx.listener(move |this, _, _, cx| {
                                 this.load_weekly_issue(num, cx);
-                            }))
-                            .child(format!("第{num}期"))
+                            }),
+                        )
+                        .flex_shrink_0()
                     })),
             )
         })
-        // Subtle category filter chips + refresh button (only on Home / Popular)
+        // Unified Miuix category filter chips (`h=30px, rounded=10px`) + refresh/sort actions
         .when(matches!(app.route, Route::Home | Route::Popular), |d| {
             d.child(
                 div()
@@ -286,39 +277,14 @@ pub fn render_home_page(
                             .gap(px(6.0))
                             .children(categories.into_iter().map(|cat| {
                                 let active = cat == selected_cat;
-                                div()
-                                    .id(SharedString::from(format!("cat-{cat}")))
-                                    .h(px(28.0))
-                                    .px(px(12.0))
-                                    .rounded(px(14.0))
-                                    .bg(if active {
-                                        t.nav_active_bg
-                                    } else {
-                                        t.bg_surface
-                                    })
-                                    .border_1()
-                                    .border_color(if active {
-                                        t.accent_blue.opacity(0.45)
-                                    } else {
-                                        t.border_subtle
-                                    })
-                                    .hover(|s| s.bg(t.bg_card_hover))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .text_size(px(12.0))
-                                    .font_weight(if active {
-                                        FontWeight::SEMIBOLD
-                                    } else {
-                                        FontWeight::NORMAL
-                                    })
-                                    .text_color(if active {
-                                        t.nav_active_fg
-                                    } else {
-                                        t.text_secondary
-                                    })
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                miuix_chip(
+                                    SharedString::from(format!("cat-{cat}")),
+                                    None,
+                                    cat,
+                                    active,
+                                    false,
+                                    t,
+                                    cx.listener(move |this, _, _, cx| {
                                         this.selected_category = cat;
                                         if cat == "全部" {
                                             this.load_home_feed(false, cx);
@@ -326,8 +292,8 @@ pub fn render_home_page(
                                             this.submit_search(cat.to_string(), cx);
                                             this.selected_category = cat;
                                         }
-                                    }))
-                                    .child(cat)
+                                    }),
+                                )
                             })),
                     )
                     .child(
@@ -335,56 +301,33 @@ pub fn render_home_page(
                             .flex()
                             .items_center()
                             .gap(px(6.0))
-                            .child(
-                                div()
-                                    .id("btn-refresh-feed")
-                                    .h(px(28.0))
-                                    .px(px(11.0))
-                                    .rounded(px(10.0))
-                                    .bg(t.bg_surface)
-                                    .border_1()
-                                    .border_color(t.border_subtle)
-                                    .hover(|s| s.bg(t.bg_card_hover))
-                                    .flex()
-                                    .items_center()
-                                    .text_size(px(12.0))
-                                    .text_color(t.text_secondary)
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        if this.route == Route::Popular {
-                                            this.load_popular_feed(true, cx);
-                                        } else {
-                                            this.selected_category = "全部";
-                                            this.load_home_feed(true, cx);
-                                        }
-                                    }))
-                                    .child(if app.feed_loading {
-                                        "↻ 加载中..."
+                            .child(miuix_chip(
+                                "btn-refresh-feed",
+                                Some(MiuixIcon::Refresh),
+                                if app.feed_loading { "加载中" } else { "换一批" },
+                                false,
+                                false,
+                                t,
+                                cx.listener(|this, _, _, cx| {
+                                    if this.route == Route::Popular {
+                                        this.load_popular_feed(true, cx);
                                     } else {
-                                        "↻ 换一批"
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .id("sort-toggle")
-                                    .h(px(28.0))
-                                    .px(px(10.0))
-                                    .rounded(px(10.0))
-                                    .bg(t.bg_surface)
-                                    .border_1()
-                                    .border_color(t.border_subtle)
-                                    .hover(|s| s.bg(t.bg_card_hover))
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(4.0))
-                                    .text_size(px(11.5))
-                                    .text_color(t.text_secondary)
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.cycle_home_sort(cx);
-                                    }))
-                                    .child(app.sort_mode),
-                            ),
+                                        this.selected_category = "全部";
+                                        this.load_home_feed(true, cx);
+                                    }
+                                }),
+                            ))
+                            .child(miuix_chip(
+                                "sort-toggle",
+                                None,
+                                app.sort_mode,
+                                false,
+                                false,
+                                t,
+                                cx.listener(|this, _, _, cx| {
+                                    this.cycle_home_sort(cx);
+                                }),
+                            )),
                     ),
             )
         })
@@ -637,8 +580,30 @@ pub fn render_home_page(
                                                     .gap(px(10.0))
                                                     .text_size(px(11.0))
                                                     .text_color(t.text_muted)
-                                                    .child(format!("▶ {views_text}"))
-                                                    .child(format!("▤ {danmaku_text}")),
+                                                    .child(
+                                                        div()
+                                                            .flex()
+                                                            .items_center()
+                                                            .gap(px(3.5))
+                                                            .child(miuix_icon(
+                                                                MiuixIcon::PlaySmall,
+                                                                11.0,
+                                                                t.text_muted,
+                                                            ))
+                                                            .child(views_text),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .flex()
+                                                            .items_center()
+                                                            .gap(px(3.5))
+                                                            .child(miuix_icon(
+                                                                MiuixIcon::DanmakuOn,
+                                                                11.5,
+                                                                t.text_muted,
+                                                            ))
+                                                            .child(danmaku_text),
+                                                    ),
                                             )
                                             .child(
                                                 div()
