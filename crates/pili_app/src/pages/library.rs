@@ -2,6 +2,7 @@ use gpui::prelude::FluentBuilder;
 use gpui::*;
 use pili_bili::{format_duration, format_relative_time};
 
+use crate::components::icons::{miuix_icon, MiuixIcon};
 use crate::components::miuix::{glass_pill, miuix_card};
 use crate::covers::generate_cover;
 use crate::state::{LibraryTab, PiliApp, VideoCardItem};
@@ -52,7 +53,7 @@ pub fn render_library_page(
                         .child(
                             div()
                                 .p(px(3.0))
-                                .rounded(px(12.0))
+                                .rounded(px(11.5))
                                 .bg(t.bg_elevated)
                                 .border_1()
                                 .border_color(t.border_subtle)
@@ -65,19 +66,20 @@ pub fn render_library_page(
                                         .id(SharedString::from(format!("lib-tab-{}", tab.label())))
                                         .h(px(28.0))
                                         .px(px(13.0))
-                                        .rounded(px(9.0))
+                                        .rounded(px(8.5))
                                         .bg(if sel {
-                                            t.accent_blue
+                                            t.nav_active_bg
                                         } else {
                                             Hsla::transparent_black()
                                         })
                                         .hover(move |s| {
                                             if sel {
-                                                s.bg(t.accent_blue)
+                                                s
                                             } else {
-                                                s.bg(t.bg_card_hover)
+                                                s.bg(t.bg_card_hover.opacity(0.6))
                                             }
                                         })
+                                        .active(|s| s.opacity(0.84))
                                         .flex()
                                         .items_center()
                                         .text_size(px(12.0))
@@ -87,7 +89,7 @@ pub fn render_library_page(
                                             FontWeight::NORMAL
                                         })
                                         .text_color(if sel {
-                                            rgb(0xFFFFFF).into()
+                                            t.nav_active_fg
                                         } else {
                                             t.text_secondary
                                         })
@@ -102,15 +104,17 @@ pub fn render_library_page(
                 .child(
                     div()
                         .id("btn-lib-refresh")
-                        .h(px(32.0))
-                        .px(px(13.0))
-                        .rounded(px(10.0))
+                        .h(px(34.0))
+                        .px(px(14.0))
+                        .rounded(px(11.0))
                         .bg(t.accent_blue)
-                        .hover(|s| s.opacity(0.9))
+                        .hover(|s| s.opacity(0.92))
+                        .active(|s| s.opacity(0.82))
                         .flex()
                         .items_center()
+                        .gap(px(6.0))
                         .text_size(px(12.0))
-                        .font_weight(FontWeight::MEDIUM)
+                        .font_weight(FontWeight::SEMIBOLD)
                         .text_color(rgb(0xFFFFFF))
                         .cursor_pointer()
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -124,10 +128,19 @@ pub fn render_library_page(
                                 LibraryTab::WatchLater => this.load_watch_later(cx),
                             }
                         }))
+                        .child(miuix_icon(
+                            if !app.user.is_login {
+                                MiuixIcon::QrCode
+                            } else {
+                                MiuixIcon::Refresh
+                            },
+                            13.5,
+                            rgb(0xFFFFFF),
+                        ))
                         .child(if !app.user.is_login {
-                            "🔑 扫码登录"
+                            "扫码登录"
                         } else {
-                            "↻ 刷新"
+                            "刷新"
                         }),
                 ),
         )
