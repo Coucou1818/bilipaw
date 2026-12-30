@@ -513,7 +513,7 @@ impl PiliApp {
                                 .unwrap_or_else(|| "video.mp4".into());
                             app.show_toast(
                                 format!(
-                                    "✓ 纯 Rust 无损 MP4 导出完成：{name}（{}ms）",
+                                    "纯 Rust 无损 MP4 导出完成：{name}（{}ms）",
                                     mux.duration_ms
                                 ),
                                 cx,

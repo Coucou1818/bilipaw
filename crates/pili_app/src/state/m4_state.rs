@@ -6,6 +6,7 @@ use image::{Frame, RgbaImage};
 use pili_bili::{BangumiDetail, DynamicTab, VideoDetail, VideoPage};
 use smallvec::SmallVec;
 
+use crate::components::icons::MiuixIcon;
 use crate::danmaku::{schedule_danmaku, WebMaskTimeline};
 
 use super::{
@@ -28,9 +29,26 @@ impl PiliApp {
 
     pub fn show_osd(&mut self, text: impl Into<SharedString>, progress: Option<f32>, cx: &mut Context<Self>) {
         self.player_osd = Some(PlayerOsd {
+            icon: None,
             text: text.into(),
             progress,
             ticks: 75, // ~1.25s at 60Hz
+        });
+        cx.notify();
+    }
+
+    pub fn show_osd_icon(
+        &mut self,
+        icon: MiuixIcon,
+        text: impl Into<SharedString>,
+        progress: Option<f32>,
+        cx: &mut Context<Self>,
+    ) {
+        self.player_osd = Some(PlayerOsd {
+            icon: Some(icon),
+            text: text.into(),
+            progress,
+            ticks: 75,
         });
         cx.notify();
     }
@@ -46,8 +64,13 @@ impl PiliApp {
             self.demo_pos_sec = target;
         }
         let sign = if delta_sec >= 0.0 { "+" } else { "" };
-        self.show_osd(
-            format!("{} {sign}{:.0}s · {}", if delta_sec >= 0.0 { "⏩" } else { "⏪" }, delta_sec, format_time(target)),
+        self.show_osd_icon(
+            if delta_sec >= 0.0 {
+                MiuixIcon::SkipNext
+            } else {
+                MiuixIcon::SkipPrev
+            },
+            format!("{sign}{:.0}s · {}", delta_sec, format_time(target)),
             Some((target / dur.max(1.0)) as f32),
             cx,
         );
@@ -56,9 +79,18 @@ impl PiliApp {
     pub fn toggle_mute(&mut self, cx: &mut Context<Self>) {
         let muted = self.mpv.toggle_mute();
         self.mpv_snap.muted = muted;
-        self.show_osd(
-            if muted { "🔇 已静音" } else { "🔊 已取消静音" },
-            Some(if muted { 0.0 } else { (self.mpv_snap.volume_pct / 400.0) as f32 }),
+        self.show_osd_icon(
+            if muted {
+                MiuixIcon::VolumeMute
+            } else {
+                MiuixIcon::VolumeHigh
+            },
+            if muted { "已静音" } else { "已取消静音" },
+            Some(if muted {
+                0.0
+            } else {
+                (self.mpv_snap.volume_pct / 400.0) as f32
+            }),
             cx,
         );
     }
@@ -157,7 +189,7 @@ impl PiliApp {
             self.demo_pos_sec = end;
         }
         self.show_toast(
-            format!("⏭ 空降助手：已跳过「{}」至 {}", seg.category_cn(), format_time(end)),
+            format!("空降助手：已跳过「{}」至 {}", seg.category_cn(), format_time(end)),
             cx,
         );
     }
@@ -177,12 +209,20 @@ impl PiliApp {
     pub fn set_preferred_qn(&mut self, qn: u32, cx: &mut Context<Self>) {
         self.preferred_qn = qn;
         self.save_settings();
+        if self.play_data.is_some() {
+            self.switch_quality_tier(qn, cx);
+            return;
+        }
         self.show_toast(format!("默认偏好画质已设为「{}」", pili_bili::quality_label(qn)), cx);
     }
 
     pub fn set_preferred_codec(&mut self, codec: &'static str, cx: &mut Context<Self>) {
         self.preferred_codec = codec.to_string();
         self.save_settings();
+        if self.play_data.is_some() {
+            self.switch_stream_codec(codec, cx);
+            return;
+        }
         self.show_toast(format!("优先视频编码已设为「{codec}」"), cx);
     }
 
@@ -375,7 +415,7 @@ impl PiliApp {
             let _ = this.update(cx, |app, cx| match res {
                 Ok(()) => {
                     app.watch_later_cards.clear();
-                    app.show_toast("✓ 已加入「稍后再看」", cx);
+                    app.show_toast("已加入「稍后再看」", cx);
                 }
                 Err(e) => app.show_toast(format!("加入稍后再看失败：{e}"), cx),
             });
@@ -596,7 +636,7 @@ impl PiliApp {
             let _ = this.update(cx, |app, cx| match res {
                 Ok(()) => app.show_toast(
                     if next {
-                        format!("✓ 已关注「{name}」")
+                        format!("已关注「{name}」")
                     } else {
                         format!("已取消关注「{name}」")
                     },
@@ -881,7 +921,7 @@ impl PiliApp {
                     } else {
                         app.comments.insert(0, item);
                     }
-                    app.show_toast("✓ 评论已发布", cx);
+                    app.show_toast("评论已发布", cx);
                 }
                 Err(e) => app.show_toast(format!("发表评论失败：{e}"), cx),
             });
@@ -942,7 +982,7 @@ impl PiliApp {
                 .spawn(async move { bili.toggle_follow_bangumi(sid, next) })
                 .await;
             let _ = this.update(cx, |app, cx| match res {
-                Ok(()) => app.show_toast(if next { "★ 追番成功" } else { "已取消追番" }, cx),
+                Ok(()) => app.show_toast(if next { "追番成功" } else { "已取消追番" }, cx),
                 Err(e) => app.show_toast(format!("追番失败：{e}"), cx),
             });
         })
@@ -1012,7 +1052,7 @@ impl PiliApp {
         });
 
         self.player_loading = true;
-        self.player_status = format!("⚡ 正在拉取番剧 PGC 流：{} 第{}话...", detail.title, ep.title).into();
+        self.player_status = format!("正在拉取番剧 PGC 流：{} 第{}话...", detail.title, ep.title).into();
         self.navigate(Route::Player, cx);
 
         let bili = Arc::clone(&self.bili);
