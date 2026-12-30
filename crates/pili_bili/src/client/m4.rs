@@ -1,9 +1,7 @@
 use serde_json::Value;
 
 use crate::models::*;
-use super::{
-    codec_rank, collect_urls, normalize_https, parse_cn_count, parse_duration_str, BiliClient,
-};
+use super::{normalize_https, parse_cn_count, parse_duration_str, BiliClient};
 
 impl BiliClient {
     // ========================================================================
@@ -722,9 +720,42 @@ impl BiliClient {
     }
 
     pub fn fetch_pgc_playurl(&self, ep_id: u64, cid: u64, qn: u32) -> Result<PlayUrlData, String> {
+        let req_qn = qn.max(80);
         self.rt.block_on(async {
+            let mut params = vec![
+                ("ep_id".into(), ep_id.to_string()),
+                ("cid".into(), cid.to_string()),
+                ("qn".into(), req_qn.to_string()),
+                ("fnval".into(), "4048".into()),
+                ("fourk".into(), "1".into()),
+                ("fnver".into(), "0".into()),
+                ("support_multi_audio".into(), "true".into()),
+                ("from_client".into(), "BROWSER".into()),
+            ];
+            super::append_gaia_dm_img_params(&mut params);
+            if !self.is_logged_in_cached() {
+                params.push(("try_look".into(), "1".into()));
+            }
+
+            if let Ok(v2) = self
+                .get_wbi_json("https://api.bilibili.com/pgc/player/web/v2/playurl", &params)
+                .await
+            {
+                if v2["code"].as_i64() == Some(0) {
+                    let info = if v2["result"]["video_info"].is_object() {
+                        &v2["result"]["video_info"]
+                    } else {
+                        &v2["result"]
+                    };
+                    let parsed = super::parse_playurl_node(info, req_qn);
+                    if !parsed.videos.is_empty() || !parsed.durl_fallback.is_empty() {
+                        return Ok(parsed);
+                    }
+                }
+            }
+
             let url = format!(
-                "https://api.bilibili.com/pgc/player/web/playurl?ep_id={ep_id}&cid={cid}&qn={qn}&fnval=4048&fourk=1&fnver=0"
+                "https://api.bilibili.com/pgc/player/web/playurl?ep_id={ep_id}&cid={cid}&qn={req_qn}&fnval=4048&fourk=1&fnver=0&fourk=1"
             );
             let v = self.get_json(&url).await?;
             if v["code"].as_i64() != Some(0) {
@@ -733,78 +764,7 @@ impl BiliClient {
                     .unwrap_or("获取番剧播放流失败（可能需要大会员）")
                     .to_string());
             }
-            let d = &v["result"];
-            let quality = d["quality"].as_u64().unwrap_or(qn as u64) as u32;
-            let mut videos = Vec::new();
-            if let Some(arr) = d["dash"]["video"].as_array() {
-                for item in arr {
-                    let urls = collect_urls(item);
-                    if urls.is_empty() {
-                        continue;
-                    }
-                    let id = item["id"].as_u64().unwrap_or(0) as u32;
-                    let codec_raw = item["codecs"].as_str().unwrap_or("");
-                    let codec = if codec_raw.starts_with("av01") {
-                        "AV1"
-                    } else if codec_raw.starts_with("hev") || codec_raw.starts_with("hvc") {
-                        "HEVC"
-                    } else {
-                        "AVC"
-                    }
-                    .to_string();
-                    videos.push(DashStream {
-                        id,
-                        label: format!("{} {}", quality_label(id), codec),
-                        codec,
-                        bandwidth: item["bandwidth"].as_u64().unwrap_or(0),
-                        width: item["width"].as_u64().unwrap_or(0) as u32,
-                        height: item["height"].as_u64().unwrap_or(0) as u32,
-                        fps: item["frameRate"].as_str().unwrap_or("24").to_string(),
-                        urls,
-                    });
-                }
-            }
-            videos.sort_by(|a, b| {
-                b.id.cmp(&a.id)
-                    .then_with(|| codec_rank(&b.codec).cmp(&codec_rank(&a.codec)))
-                    .then_with(|| b.bandwidth.cmp(&a.bandwidth))
-            });
-            let mut audios = Vec::new();
-            if let Some(arr) = d["dash"]["audio"].as_array() {
-                for item in arr {
-                    let urls = collect_urls(item);
-                    if urls.is_empty() {
-                        continue;
-                    }
-                    audios.push(DashStream {
-                        id: item["id"].as_u64().unwrap_or(30280) as u32,
-                        label: format!(
-                            "{}k AAC",
-                            item["bandwidth"].as_u64().unwrap_or(128000) / 1000
-                        ),
-                        codec: "AAC".into(),
-                        bandwidth: item["bandwidth"].as_u64().unwrap_or(0),
-                        width: 0,
-                        height: 0,
-                        fps: String::new(),
-                        urls,
-                    });
-                }
-            }
-            audios.sort_by(|a, b| b.bandwidth.cmp(&a.bandwidth));
-            let mut durl_fallback = Vec::new();
-            if let Some(arr) = d["durl"].as_array() {
-                if let Some(u) = arr.first().and_then(|x| x["url"].as_str()) {
-                    durl_fallback.push(u.to_string());
-                }
-            }
-            Ok(PlayUrlData {
-                quality,
-                videos,
-                audios,
-                durl_fallback,
-                volume: None,
-            })
+            Ok(super::parse_playurl_node(&v["result"], req_qn))
         })
     }
 

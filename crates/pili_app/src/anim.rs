@@ -38,19 +38,39 @@ impl FolmeSpring {
         Self::new(initial, 0.80, 0.256)
     }
 
-    /// Snappy floating pill glide for Left Rail & Segmented Tabs (Miuix/BiliPai continuity feel)
+    /// HyperOS 2 `GlassMotion.navIndicator()` leading-edge spring (damping=0.72, response=0.38)
     pub fn nav_pill(initial: f32) -> Self {
-        Self::new(initial, 0.82, 0.28)
+        Self::new(initial, 0.76, 0.34)
     }
 
-    /// Fluid HyperOS page enter / popover transition
+    /// HyperOS 2 `GlassMotion.navIndicatorTrail()` trailing-edge spring (stretches capsule during travel!)
+    pub fn nav_pill_trail(initial: f32) -> Self {
+        Self::new(initial, 0.80, 0.44)
+    }
+
+    /// HyperOS 2 `GlassMotion.default()` segmented tab indicator spring (damping=0.95, response=0.35)
+    pub fn segmented_pill(initial: f32) -> Self {
+        Self::new(initial, 0.94, 0.32)
+    }
+
+    /// HyperOS 2 `GlassMotion.popupEnter()` anchored menu spring (damping=0.80, response=0.28)
+    pub fn popup_spring() -> Self {
+        Self::new(0.0, 0.80, 0.28)
+    }
+
+    /// HyperOS 2 `GlassMotion.dialogEnter()` modal dialog spring (damping=0.95, response=0.35)
+    pub fn dialog_spring() -> Self {
+        Self::new(0.0, 0.94, 0.33)
+    }
+
+    /// Fluid HyperOS page enter transition
     pub fn page_transition() -> Self {
-        Self::new(1.0, 0.88, 0.26)
+        Self::new(1.0, 0.90, 0.26)
     }
 
-    /// Smooth collapsible panel width (Theater inspector & Nav Rail collapse)
+    /// Smooth collapsible panel width (Theater inspector & Nav Rail collapse: `GlassMotion.barExpand` 1.0/0.30)
     pub fn panel_slide(initial: f32) -> Self {
-        Self::new(initial, 0.86, 0.28)
+        Self::new(initial, 0.94, 0.30)
     }
 
     pub fn set_target(&mut self, target: f32) {
