@@ -2,7 +2,8 @@ use gpui::prelude::FluentBuilder;
 use gpui::*;
 use pili_mpv::AudioNormMode;
 
-use crate::components::miuix::{miuix_card, miuix_switch_animated};
+use crate::components::icons::{miuix_icon, MiuixIcon};
+use crate::components::miuix::{miuix_card, miuix_chip, miuix_switch_animated};
 use crate::pages::settings_extra::{
     render_about_settings, render_cache_settings, render_danmaku_settings_full,
     render_playback_settings,
@@ -13,14 +14,14 @@ use crate::theme::{MiuixTheme, NavLayout, ThemeAccent, ThemeMode, UpPanelPositio
 /// Settings Center & Rust Acceleration Core Dashboard (1:1 match to Mockup 1).
 pub fn render_settings_page(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl IntoElement {
     let t = &app.theme;
-    let categories: [(SettingsCategory, &'static str, &'static str); 7] = [
-        (SettingsCategory::Appearance, "◐", "外观与主题"),
-        (SettingsCategory::Playback, "▶", "播放与画质"),
-        (SettingsCategory::AudioEngine, "♫", "音频引擎"),
-        (SettingsCategory::RustCore, "⚙", "Rust 加速核心"),
-        (SettingsCategory::DanmakuMask, "▤", "弹幕与防挡"),
-        (SettingsCategory::CacheExport, "↓", "缓存与导出"),
-        (SettingsCategory::About, "ⓘ", "关于"),
+    let categories: [(SettingsCategory, MiuixIcon, &'static str); 7] = [
+        (SettingsCategory::Appearance, MiuixIcon::Palette, "外观与主题"),
+        (SettingsCategory::Playback, MiuixIcon::Play, "播放与画质"),
+        (SettingsCategory::AudioEngine, MiuixIcon::Headphones, "音频引擎"),
+        (SettingsCategory::RustCore, MiuixIcon::Settings, "Rust 加速核心"),
+        (SettingsCategory::DanmakuMask, MiuixIcon::DanmakuOn, "弹幕与防挡"),
+        (SettingsCategory::CacheExport, MiuixIcon::Download, "缓存与导出"),
+        (SettingsCategory::About, MiuixIcon::Info, "关于"),
     ];
 
     div()
@@ -105,7 +106,7 @@ pub fn render_settings_page(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl In
                                 .items_center()
                                 .gap(px(6.0))
                                 .text_size(px(12.0))
-                                .child("🔍")
+                                .child(miuix_icon(MiuixIcon::Search, 13.5, t.text_muted))
                                 .child(if has_text {
                                     div()
                                         .flex()
@@ -127,15 +128,20 @@ pub fn render_settings_page(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl In
                             d.child(
                                 div()
                                     .id("settings-search-clear")
-                                    .text_size(px(12.0))
-                                    .text_color(t.text_muted)
+                                    .w(px(20.0))
+                                    .h(px(20.0))
+                                    .rounded(px(6.0))
+                                    .hover(|s| s.bg(t.bg_elevated))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
                                     .cursor_pointer()
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.settings_search.clear();
                                         this.settings_search_marked.clear();
                                         cx.notify();
                                     }))
-                                    .child("×"),
+                                    .child(miuix_icon(MiuixIcon::Close, 11.5, t.text_muted)),
                             )
                         })
                 })
@@ -147,19 +153,19 @@ pub fn render_settings_page(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl In
                         .children(categories.into_iter().map(|(cat, icon, label)| {
                             let active = app.settings_cat == cat;
                             let bg = if active {
-                                t.accent_blue
+                                t.nav_active_bg
                             } else {
                                 Hsla::transparent_black()
                             };
                             let fg = if active {
-                                rgb(0xFFFFFF).into()
+                                t.nav_active_fg
                             } else {
                                 t.text_secondary
                             };
                             let hover_bg = if active {
-                                t.accent_blue
+                                t.nav_active_bg
                             } else {
-                                t.bg_card_hover
+                                t.bg_card_hover.opacity(0.75)
                             };
                             div()
                                 .id(SharedString::from(format!("set-cat-{label}")))
@@ -168,6 +174,7 @@ pub fn render_settings_page(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl In
                                 .rounded(px(12.0))
                                 .bg(bg)
                                 .hover(move |s| s.bg(hover_bg))
+                                .active(|s| s.opacity(0.84))
                                 .flex()
                                 .items_center()
                                 .gap(px(10.0))
@@ -176,7 +183,7 @@ pub fn render_settings_page(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl In
                                     this.settings_cat = cat;
                                     cx.notify();
                                 }))
-                                .child(div().text_size(px(14.0)).text_color(fg).child(icon))
+                                .child(miuix_icon(icon, 15.5, fg))
                                 .child(
                                     div()
                                         .text_size(px(13.0))
@@ -353,10 +360,11 @@ fn render_rust_core_settings(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl I
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.run_cdn_probe(cx);
                                 }))
+                                .child(miuix_icon(MiuixIcon::Bolt, 14.0, rgb(0xFFFFFF)))
                                 .child(if rc.is_probing {
-                                    "⚡ 测速中..."
+                                    "测速中..."
                                 } else {
-                                    "⚡ 并发测速优选"
+                                    "并发测速优选"
                                 }),
                         ),
                 )
@@ -452,7 +460,7 @@ fn render_rust_core_settings(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl I
                 )
                 .child(pref_switch_row(
                     "sw-stream-proxy",
-                    "⚡",
+                    MiuixIcon::Bolt,
                     "Rust 多 CDN 并发拉流加速",
                     "智能聚合多路 CDN 节点（自动避让慢速 PCDN），显著减少卡顿与首帧耗时",
                     app.anims.switch_val("sw-stream-proxy", rc.enable_stream_proxy),
@@ -468,7 +476,7 @@ fn render_rust_core_settings(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl I
                 .child(div().w_full().h(px(1.0)).bg(t.border_subtle))
                 .child(pref_switch_row(
                     "sw-downloader",
-                    "↓",
+                    MiuixIcon::Download,
                     "Rust 多线程下载与无损导出 MP4",
                     "多路分块并行下载，纯 Rust 零重编码极速封装标准 MP4",
                     app.anims.switch_val("sw-downloader", rc.enable_downloader),
@@ -483,7 +491,7 @@ fn render_rust_core_settings(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl I
                 .child(div().w_full().h(px(1.0)).bg(t.border_subtle))
                 .child(pref_switch_row(
                     "sw-danmaku-mask",
-                    "🛡",
+                    MiuixIcon::Shield,
                     "Rust Pakku 弹幕智能合并与无重叠排轨",
                     "高并发合并刷屏重复弹幕（如 ×18）并锁定独立轨道，彻底消除弹幕堆叠与卡顿",
                     app.anims.switch_val("sw-danmaku-mask", rc.enable_danmaku_mask),
@@ -495,7 +503,7 @@ fn render_rust_core_settings(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl I
                 .child(div().w_full().h(px(1.0)).bg(t.border_subtle))
                 .child(pref_switch_row(
                     "sw-live-danmaku",
-                    "◉",
+                    MiuixIcon::Flame,
                     "Rust 直播间高并发弹幕引擎",
                     "后台 Rust 线程处理 Brotli/Zlib 解压、噪音过滤与自动重连",
                     app.anims.switch_val("sw-live-danmaku", rc.enable_live_danmaku),
@@ -525,7 +533,7 @@ fn render_rust_core_settings(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl I
                 )
                 .child(pref_switch_row(
                     "sw-tearfree",
-                    "▣",
+                    MiuixIcon::Theater,
                     "4K 硬解防撕裂 + HDR/杜比视界自动映射",
                     "D3D11VA 硬解配合 libplacebo BT.2390 色调映射，彻底解决杜比视界偏紫与过曝",
                     app.anims.switch_val("sw-tearfree", rc.enable_tearfree_d3d11),
@@ -553,14 +561,16 @@ fn render_rust_core_settings(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl I
                                     div()
                                         .w(px(32.0))
                                         .h(px(32.0))
-                                        .rounded(px(9.0))
+                                        .rounded(px(10.0))
                                         .bg(t.bg_elevated)
                                         .flex()
                                         .items_center()
                                         .justify_center()
-                                        .text_size(px(14.0))
-                                        .text_color(t.text_secondary)
-                                        .child("♫"),
+                                        .child(miuix_icon(
+                                            MiuixIcon::Headphones,
+                                            15.5,
+                                            t.text_secondary,
+                                        )),
                                 )
                                 .child(
                                     div()
@@ -698,13 +708,7 @@ fn render_audio_settings(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl IntoE
                                 ),
                         )
                         .when(active, |d| {
-                            d.child(
-                                div()
-                                    .text_size(px(14.0))
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(t.accent_blue)
-                                    .child("✓"),
-                            )
+                            d.child(miuix_icon(MiuixIcon::Check, 15.0, t.accent_blue))
                         })
                 })),
         )
@@ -839,10 +843,11 @@ fn render_appearance_settings(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl 
                                         .items_center()
                                         .justify_center()
                                         .when(active, |d| {
-                                            d.text_size(px(14.0))
-                                                .font_weight(FontWeight::BOLD)
-                                                .text_color(rgb(0xFFFFFF))
-                                                .child("✓")
+                                            d.child(miuix_icon(
+                                                MiuixIcon::Check,
+                                                14.5,
+                                                rgb(0xFFFFFF),
+                                            ))
                                         }),
                                 )
                                 .child(
@@ -989,13 +994,11 @@ fn render_appearance_settings(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl 
                                                 .child(pos.label()),
                                         )
                                         .when(active, |d| {
-                                            d.child(
-                                                div()
-                                                    .text_size(px(13.0))
-                                                    .font_weight(FontWeight::BOLD)
-                                                    .text_color(t.accent_blue)
-                                                    .child("✓"),
-                                            )
+                                            d.child(miuix_icon(
+                                                MiuixIcon::Check,
+                                                14.0,
+                                                t.accent_blue,
+                                            ))
                                         }),
                                 )
                                 .child(
@@ -1086,38 +1089,24 @@ fn render_appearance_settings(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl 
                                 .gap(px(6.0))
                                 .children(NavLayout::ALL.into_iter().map(|lay| {
                                     let active = app.nav_layout == lay;
-                                    div()
-                                        .id(SharedString::from(format!("navlay-{}", lay.short_label())))
-                                        .h(px(28.0))
-                                        .px(px(11.0))
-                                        .rounded(px(9.0))
-                                        .bg(if active { t.nav_active_bg } else { t.bg_elevated })
-                                        .border_1()
-                                        .border_color(if active {
-                                            t.accent_blue.opacity(0.6)
-                                        } else {
-                                            t.border_subtle
-                                        })
-                                        .flex()
-                                        .items_center()
-                                        .text_size(px(11.5))
-                                        .text_color(if active {
-                                            t.nav_active_fg
-                                        } else {
-                                            t.text_secondary
-                                        })
-                                        .cursor_pointer()
-                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                    miuix_chip(
+                                        SharedString::from(format!("navlay-{}", lay.short_label())),
+                                        None,
+                                        lay.label(),
+                                        active,
+                                        true,
+                                        t,
+                                        cx.listener(move |this, _, _, cx| {
                                             this.set_nav_layout(lay, cx);
-                                        }))
-                                        .child(lay.label())
+                                        }),
+                                    )
                                 })),
                         ),
                 )
                 .child(div().w_full().h(px(1.0)).bg(t.border_subtle))
                 .child(pref_switch_row(
                     "sw-ambient-bg",
-                    "✿",
+                    MiuixIcon::Palette,
                     "氛围渐变背景（可选，默认关闭）",
                     "默认采用纯正 Miuix 纯色背景；开启后在底层叠加柔和渐变光晕",
                     app.anims.switch_val("sw-ambient-bg", t.use_ambient_backdrop),
@@ -1127,7 +1116,7 @@ fn render_appearance_settings(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl 
                 .child(div().w_full().h(px(1.0)).bg(t.border_subtle))
                 .child(pref_switch_row(
                     "sw-nav-collapse",
-                    "◧",
+                    MiuixIcon::Sidebar,
                     "折叠侧边导航栏为紧凑图标模式",
                     "仅显示图标，为视频网格与播放器释放更多横向视野",
                     app.anims.switch_val("sw-nav-collapse", app.nav_collapsed),
@@ -1137,9 +1126,9 @@ fn render_appearance_settings(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl 
                 .child(div().w_full().h(px(1.0)).bg(t.border_subtle))
                 .child(pref_switch_row(
                     "sw-dark-mode",
-                    "☾",
+                    MiuixIcon::Moon,
                     "Miuix 深色外观",
-                    "官方 Miuix 纯净暗色（#0D0D0D / #1A1A1A）与纯净浅色（#F7F7F7 / #FFFFFF）一键切换",
+                    "官方 Miuix 纯净暗色（#0D0D0D / #242424）与纯净浅色（#F7F7F7 / #FFFFFF）一键切换",
                     app.anims.switch_val("sw-dark-mode", t.is_dark),
                     t,
                     cx.listener(|this, _, _, cx| this.toggle_theme(cx)),
@@ -1147,7 +1136,7 @@ fn render_appearance_settings(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl 
                 .child(div().w_full().h(px(1.0)).bg(t.border_subtle))
                 .child(pref_switch_row(
                     "sw-liquid-tint",
-                    "✦",
+                    MiuixIcon::Sparkle,
                     "主题色表面微染色（可选，默认关闭）",
                     "默认保持纯正 Miuix 中性灰阶表面；开启后将主题主色柔和融入卡片表面",
                     app.anims.switch_val("sw-liquid-tint", t.liquid_tint),
@@ -1157,7 +1146,7 @@ fn render_appearance_settings(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl 
                 .child(div().w_full().h(px(1.0)).bg(t.border_subtle))
                 .child(pref_switch_row(
                     "sw-hud-pill",
-                    "◈",
+                    MiuixIcon::Info,
                     "播放器右上角实时遥测 HUD",
                     "以等宽字体显示 D3D11VA 硬解、HDR/DoVi 映射、FPS、吞吐与音频均衡链",
                     app.anims.switch_val("sw-hud-pill", app.show_hud_pill),
@@ -1175,13 +1164,17 @@ fn render_appearance_settings(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl 
                             div()
                                 .id("btn-restore-login-banner")
                                 .py(px(8.0))
+                                .flex()
+                                .items_center()
+                                .gap(px(6.0))
                                 .text_size(px(12.0))
                                 .text_color(t.accent_blue)
                                 .cursor_pointer()
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.restore_login_banner(cx);
                                 }))
-                                .child("↺ 重新显示首页登录引导横幅"),
+                                .child(miuix_icon(MiuixIcon::Refresh, 13.0, t.accent_blue))
+                                .child("重新显示首页登录引导横幅"),
                         )
                 }),
         )
@@ -1225,7 +1218,7 @@ fn render_appearance_settings(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl 
                                         this.unblock_up_name(i, cx);
                                     }))
                                     .child(name.clone())
-                                    .child(div().text_color(t.accent_pink).child("×"))
+                                    .child(miuix_icon(MiuixIcon::Close, 11.5, t.accent_pink))
                             })),
                     ),
             )
@@ -1271,10 +1264,14 @@ fn render_settings_search_results(
         .gap(px(12.0))
         .child(
             div()
+                .flex()
+                .items_center()
+                .gap(px(10.0))
                 .text_size(px(20.0))
                 .font_weight(FontWeight::BOLD)
                 .text_color(t.text_primary)
-                .child(format!("🔍 设置搜索结果：「{query}」（{} 项）", matches.len())),
+                .child(miuix_icon(MiuixIcon::Search, 19.0, t.accent_blue))
+                .child(format!("设置搜索结果：「{query}」（{} 项）", matches.len())),
         )
         .when(matches.is_empty(), |d| {
             d.child(
@@ -1314,10 +1311,15 @@ fn render_settings_search_results(
                         .px(px(9.0))
                         .py(px(3.0))
                         .rounded(px(8.0))
-                        .bg(t.accent_blue_soft)
+                        .bg(t.nav_active_bg)
+                        .flex()
+                        .items_center()
+                        .gap(px(3.0))
                         .text_size(px(11.0))
-                        .text_color(t.accent_blue)
-                        .child(format!("{cat_name} ›")),
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(t.nav_active_fg)
+                        .child(cat_name)
+                        .child(miuix_icon(MiuixIcon::ChevronRight, 11.0, t.nav_active_fg)),
                 )
         }))
 }
@@ -1361,7 +1363,7 @@ fn stat_tile(
 
 fn pref_switch_row(
     id: &'static str,
-    icon: &'static str,
+    icon: MiuixIcon,
     title: &'static str,
     subtitle: &'static str,
     progress: f32,
@@ -1369,7 +1371,8 @@ fn pref_switch_row(
     on_toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     div()
-        .py(px(12.0))
+        .min_h(px(56.0))
+        .py(px(10.0))
         .flex()
         .items_center()
         .justify_between()
@@ -1381,16 +1384,14 @@ fn pref_switch_row(
                 .gap(px(12.0))
                 .child(
                     div()
-                        .w(px(32.0))
-                        .h(px(32.0))
-                        .rounded(px(9.0))
+                        .w(px(34.0))
+                        .h(px(34.0))
+                        .rounded(px(10.0))
                         .bg(t.bg_elevated)
                         .flex()
                         .items_center()
                         .justify_center()
-                        .text_size(px(14.0))
-                        .text_color(t.text_secondary)
-                        .child(icon),
+                        .child(miuix_icon(icon, 15.5, t.text_secondary)),
                 )
                 .child(
                     div()
