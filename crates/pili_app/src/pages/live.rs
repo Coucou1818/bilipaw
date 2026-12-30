@@ -3,6 +3,7 @@ use gpui::*;
 use pili_bili::format_count;
 
 use crate::components::audio_popover::render_audio_popover;
+use crate::components::icons::{miuix_icon, MiuixIcon};
 use crate::components::miuix::{glass_pill, miuix_card};
 use crate::covers::generate_cover;
 use crate::state::PiliApp;
@@ -96,10 +97,14 @@ fn render_live_plaza(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl IntoEleme
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.load_live_rooms(true, cx);
                         }))
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(miuix_icon(MiuixIcon::Refresh, 13.5, rgb(0xFFFFFF)))
                         .child(if app.live_loading {
-                            "↻ 刷新中..."
+                            "刷新中..."
                         } else {
-                            "↻ 换一批直播间"
+                            "换一批直播间"
                         }),
                 ),
         )
@@ -128,7 +133,7 @@ fn render_live_plaza(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl IntoEleme
                         .get(&room.cover)
                         .cloned()
                         .unwrap_or_else(|| generate_cover(idx % 8, 320, 180));
-                    let online_txt = format!("🔥 {}", format_count(room.online));
+                    let online_txt = format!("{} 人气", format_count(room.online));
 
                     miuix_card(t)
                         .id(SharedString::from(format!("live-room-{idx}")))
@@ -279,12 +284,24 @@ fn render_live_room_cockpit(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl In
                     let step = if dy > 0.0 { 5.0 } else { -5.0 };
                     this.set_volume_pct(this.mpv_snap.volume_pct + step, cx);
                 }))
-                .child(
+                .child({
+                    let mpv_live = std::sync::Arc::clone(&app.mpv);
                     div()
                         .absolute()
                         .inset_0()
-                        .child(img(stage_img).w_full().h_full().object_fit(ObjectFit::Contain)),
-                )
+                        .child(canvas(
+                            |_, _, _| {},
+                            move |bounds, _, window, _| {
+                                let scale = window.scale_factor();
+                                let pw = (f32::from(bounds.size.width) * scale).round() as u32;
+                                let ph = (f32::from(bounds.size.height) * scale).round() as u32;
+                                if pw >= 320 && ph >= 180 {
+                                    mpv_live.set_render_size(pw, ph);
+                                }
+                            },
+                        ))
+                        .child(img(stage_img).w_full().h_full().object_fit(ObjectFit::Contain))
+                })
                 // Live floating Rust danmaku (non-wrapping, silky 60fps)
                 .when(app.show_danmaku && !floating_live_dm.is_empty(), |d| {
                     d.children(floating_live_dm.into_iter().map(|(top, left, col, text)| {
@@ -306,13 +323,17 @@ fn render_live_room_cockpit(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl In
                         .absolute()
                         .top(px(14.0))
                         .left(px(16.0))
+                        .h(px(32.0))
                         .px(px(12.0))
-                        .py(px(7.0))
-                        .rounded(px(12.0))
-                        .bg(rgba(0x10141DD4))
+                        .rounded(px(11.0))
+                        .bg(rgba(0x16181DE0))
                         .border_1()
-                        .border_color(rgba(0xFFFFFF24))
-                        .hover(|s| s.bg(t.accent_blue))
+                        .border_color(rgba(0xFFFFFF22))
+                        .hover(|s| s.bg(rgba(0xFFFFFF24)))
+                        .active(|s| s.opacity(0.84))
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
                         .cursor_pointer()
                         .text_size(px(12.0))
                         .text_color(rgb(0xFFFFFF))
@@ -324,10 +345,19 @@ fn render_live_room_cockpit(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl In
                                 cx.notify();
                             }
                         }))
+                        .child(miuix_icon(
+                            if is_vfull {
+                                MiuixIcon::ExitFullscreen
+                            } else {
+                                MiuixIcon::ArrowLeft
+                            },
+                            13.5,
+                            rgb(0xFFFFFF),
+                        ))
                         .child(if is_vfull {
-                            "⤢ 退出全屏"
+                            "退出全屏"
                         } else {
-                            "← 返回直播广场"
+                            "返回直播广场"
                         }),
                 )
                 // Top-right Live Rust Engine Telemetry Pill
@@ -381,20 +411,20 @@ fn render_live_room_cockpit(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl In
                             .child(render_audio_popover(app, cx)),
                     )
                 })
-                // Bottom Frosted Glass Live Control Bar
+                // Bottom Unified 32px HyperOS 2 Miuix Live Floating Control Bar
                 .child(
                     div()
                         .absolute()
                         .left(px(18.0))
                         .right(px(18.0))
                         .bottom(px(14.0))
-                        .px(px(16.0))
-                        .py(px(11.0))
+                        .px(px(14.0))
+                        .py(px(10.0))
                         .rounded(px(18.0))
-                        .bg(rgba(0x141822D9))
+                        .bg(rgba(0x16171AE8))
                         .border_1()
-                        .border_color(rgba(0xFFFFFF24))
-                        .shadow_lg()
+                        .border_color(rgba(0xFFFFFF1F))
+                        .shadow_xl()
                         .flex()
                         .items_center()
                         .justify_between()
@@ -402,36 +432,53 @@ fn render_live_room_cockpit(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl In
                             div()
                                 .flex()
                                 .items_center()
-                                .gap(px(10.0))
+                                .gap(px(8.0))
                                 .child(
                                     div()
                                         .id("live-play-pause")
-                                        .w(px(30.0))
-                                        .h(px(30.0))
-                                        .rounded(px(9.0))
-                                        .hover(|s| s.bg(rgba(0xFFFFFF18)))
+                                        .w(px(32.0))
+                                        .h(px(32.0))
+                                        .rounded(px(10.0))
+                                        .hover(|s| s.bg(rgba(0xFFFFFF1C)))
+                                        .active(|s| s.bg(rgba(0xFFFFFF2E)))
                                         .flex()
                                         .items_center()
                                         .justify_center()
-                                        .text_size(px(14.0))
-                                        .text_color(rgb(0xFFFFFF))
                                         .cursor_pointer()
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.toggle_play_pause(cx);
                                         }))
-                                        .child(if playing { "❚❚" } else { "▶" }),
+                                        .child(miuix_icon(
+                                            if playing {
+                                                MiuixIcon::Pause
+                                            } else {
+                                                MiuixIcon::Play
+                                            },
+                                            16.0,
+                                            rgb(0xFFFFFF),
+                                        )),
                                 )
                                 .child(
                                     div()
+                                        .h(px(24.0))
                                         .px(px(8.0))
-                                        .py(px(3.0))
                                         .rounded(px(7.0))
-                                        .bg(rgba(0xE11D48D0))
+                                        .bg(rgba(0xE11D48D6))
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(5.0))
                                         .font_family(t.font_mono)
                                         .text_size(px(10.5))
                                         .font_weight(FontWeight::BOLD)
                                         .text_color(rgb(0xFFFFFF))
-                                        .child("● 直播中"),
+                                        .child(
+                                            div()
+                                                .w(px(5.5))
+                                                .h(px(5.5))
+                                                .rounded_full()
+                                                .bg(rgb(0xFFFFFF)),
+                                        )
+                                        .child("LIVE"),
                                 )
                                 .child(
                                     div()
@@ -445,17 +492,20 @@ fn render_live_room_cockpit(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl In
                             div()
                                 .flex()
                                 .items_center()
-                                .gap(px(8.0))
+                                .gap(px(6.0))
                                 .child(
                                     div()
                                         .id("live-switch-line")
-                                        .px(px(10.0))
-                                        .py(px(4.0))
-                                        .rounded(px(8.0))
-                                        .bg(rgba(0xFFFFFF18))
-                                        .hover(|s| s.bg(t.accent_blue))
+                                        .h(px(32.0))
+                                        .px(px(11.0))
+                                        .rounded(px(10.0))
+                                        .bg(rgba(0xFFFFFF14))
+                                        .hover(|s| s.bg(rgba(0xFFFFFF24)))
+                                        .active(|s| s.opacity(0.84))
+                                        .flex()
+                                        .items_center()
                                         .font_family(t.font_mono)
-                                        .text_size(px(11.0))
+                                        .text_size(px(11.5))
                                         .text_color(rgb(0xFFFFFF))
                                         .cursor_pointer()
                                         .on_click(cx.listener(|this, _, _, cx| {
@@ -470,15 +520,19 @@ fn render_live_room_cockpit(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl In
                                 .child(
                                     div()
                                         .id("live-audio-eq")
-                                        .px(px(10.0))
-                                        .py(px(4.0))
-                                        .rounded(px(8.0))
+                                        .h(px(32.0))
+                                        .px(px(11.0))
+                                        .rounded(px(10.0))
                                         .bg(if app.show_audio_popover {
                                             t.accent_blue
                                         } else {
-                                            rgba(0xFFFFFF18).into()
+                                            rgba(0xFFFFFF14).into()
                                         })
-                                        .hover(|s| s.bg(t.accent_blue))
+                                        .hover(|s| s.bg(rgba(0xFFFFFF24)))
+                                        .active(|s| s.opacity(0.84))
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(5.0))
                                         .font_family(t.font_mono)
                                         .text_size(px(11.5))
                                         .text_color(rgb(0xFFFFFF))
@@ -486,50 +540,80 @@ fn render_live_room_cockpit(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl In
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.toggle_audio_popover(cx);
                                         }))
-                                        .child(format!("🔊 {:.0}% · EQ", app.mpv_snap.volume_pct)),
+                                        .child(miuix_icon(
+                                            if app.mpv_snap.muted {
+                                                MiuixIcon::VolumeMute
+                                            } else {
+                                                MiuixIcon::VolumeHigh
+                                            },
+                                            14.5,
+                                            rgb(0xFFFFFF),
+                                        ))
+                                        .child(format!("{:.0}%", app.mpv_snap.volume_pct)),
                                 )
                                 .child(
                                     div()
                                         .id("live-dm-toggle")
-                                        .px(px(9.0))
-                                        .py(px(4.0))
-                                        .rounded(px(8.0))
+                                        .w(px(32.0))
+                                        .h(px(32.0))
+                                        .rounded(px(10.0))
                                         .bg(if app.show_danmaku {
-                                            t.accent_blue
+                                            t.accent_blue.opacity(0.28)
                                         } else {
-                                            rgba(0xFFFFFF18).into()
+                                            Hsla::transparent_black()
                                         })
-                                        .text_size(px(11.5))
-                                        .text_color(rgb(0xFFFFFF))
+                                        .when(app.show_danmaku, |d| {
+                                            d.border_1().border_color(t.accent_blue.opacity(0.55))
+                                        })
+                                        .hover(|s| s.bg(rgba(0xFFFFFF1C)))
+                                        .active(|s| s.bg(rgba(0xFFFFFF2E)))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
                                         .cursor_pointer()
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.show_danmaku = !this.show_danmaku;
                                             cx.notify();
                                         }))
-                                        .child("弹"),
+                                        .child(miuix_icon(
+                                            if app.show_danmaku {
+                                                MiuixIcon::DanmakuOn
+                                            } else {
+                                                MiuixIcon::DanmakuOff
+                                            },
+                                            16.0,
+                                            rgb(0xFFFFFF),
+                                        )),
                                 )
                                 .child(
                                     div()
                                         .id("live-fullscreen")
-                                        .w(px(28.0))
-                                        .h(px(28.0))
-                                        .rounded(px(8.0))
+                                        .w(px(32.0))
+                                        .h(px(32.0))
+                                        .rounded(px(10.0))
                                         .bg(if is_vfull {
-                                            t.accent_blue
+                                            t.accent_blue.opacity(0.28)
                                         } else {
                                             Hsla::transparent_black()
                                         })
                                         .hover(|s| s.bg(rgba(0xFFFFFF1C)))
+                                        .active(|s| s.bg(rgba(0xFFFFFF2E)))
                                         .flex()
                                         .items_center()
                                         .justify_center()
-                                        .text_size(px(13.0))
-                                        .text_color(rgb(0xFFFFFF))
                                         .cursor_pointer()
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.toggle_video_fullscreen(window, cx);
                                         }))
-                                        .child(if is_vfull { "⤢" } else { "⛶" }),
+                                        .child(miuix_icon(
+                                            if is_vfull {
+                                                MiuixIcon::ExitFullscreen
+                                            } else {
+                                                MiuixIcon::Fullscreen
+                                            },
+                                            16.0,
+                                            rgb(0xFFFFFF),
+                                        )),
                                 ),
                         ),
                 ),

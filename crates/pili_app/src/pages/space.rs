@@ -2,6 +2,7 @@ use gpui::prelude::FluentBuilder;
 use gpui::*;
 use pili_bili::format_count;
 
+use crate::components::icons::{miuix_icon, MiuixIcon};
 use crate::components::miuix::{glass_pill, miuix_card};
 use crate::state::{InputTarget, PiliApp};
 
@@ -237,9 +238,9 @@ pub fn render_up_space_page(
                                 .overflow_hidden()
                                 .flex()
                                 .items_center()
-                                .gap(px(5.0))
+                                .gap(px(6.0))
                                 .text_size(px(12.0))
-                                .child("🔍")
+                                .child(miuix_icon(MiuixIcon::Search, 13.5, t.text_muted))
                                 .child(if has_text {
                                     div()
                                         .flex()
