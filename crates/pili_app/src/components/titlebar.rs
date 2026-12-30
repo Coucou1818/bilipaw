@@ -1,6 +1,7 @@
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 
+use crate::components::icons::{miuix_icon, MiuixIcon};
 use crate::state::{PiliApp, Route};
 
 /// Ultra-minimal 38px BiliPai-inspired Windows frameless titlebar:
@@ -70,35 +71,33 @@ pub fn render_titlebar(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl IntoEle
                     d.child(
                         div()
                             .id("nav-back")
-                            .w(px(24.0))
-                            .h(px(24.0))
-                            .rounded(px(7.0))
+                            .w(px(26.0))
+                            .h(px(26.0))
+                            .rounded(px(8.0))
                             .flex()
                             .items_center()
                             .justify_center()
-                            .text_size(px(14.0))
-                            .text_color(t.text_secondary)
-                            .hover(|s| s.bg(t.bg_card_hover).text_color(t.text_primary))
+                            .hover(|s| s.bg(t.bg_card_hover))
+                            .active(|s| s.bg(t.bg_elevated))
                             .cursor_pointer()
                             .on_click(cx.listener(|this, _, _, cx| this.go_back(cx)))
-                            .child("‹"),
+                            .child(miuix_icon(MiuixIcon::ChevronLeft, 14.0, t.text_secondary)),
                     )
                     .when(!app.nav_forward.is_empty(), |d2| {
                         d2.child(
                             div()
                                 .id("nav-fwd")
-                                .w(px(24.0))
-                                .h(px(24.0))
-                                .rounded(px(7.0))
+                                .w(px(26.0))
+                                .h(px(26.0))
+                                .rounded(px(8.0))
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .text_size(px(14.0))
-                                .text_color(t.text_secondary)
-                                .hover(|s| s.bg(t.bg_card_hover).text_color(t.text_primary))
+                                .hover(|s| s.bg(t.bg_card_hover))
+                                .active(|s| s.bg(t.bg_elevated))
                                 .cursor_pointer()
                                 .on_click(cx.listener(|this, _, _, cx| this.go_forward(cx)))
-                                .child("›"),
+                                .child(miuix_icon(MiuixIcon::ChevronRight, 14.0, t.text_secondary)),
                         )
                     })
                 }),
@@ -110,7 +109,7 @@ pub fn render_titlebar(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl IntoEle
                 .h_full()
                 .window_control_area(WindowControlArea::Drag),
         )
-        // Right cluster: ultra-clean Windows caption buttons
+        // Right cluster: crisp vector Windows caption buttons
         .child(
             div()
                 .flex()
@@ -121,47 +120,44 @@ pub fn render_titlebar(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl IntoEle
                         .id("win-min")
                         .w(px(34.0))
                         .h(px(28.0))
-                        .rounded(px(7.0))
+                        .rounded(px(8.0))
                         .flex()
                         .items_center()
                         .justify_center()
-                        .text_size(px(12.5))
-                        .text_color(t.text_secondary)
-                        .hover(|s| s.bg(t.bg_card_hover).text_color(t.text_primary))
+                        .hover(|s| s.bg(t.bg_card_hover))
+                        .active(|s| s.bg(t.bg_elevated))
                         .window_control_area(WindowControlArea::Min)
                         .cursor_pointer()
                         .on_click(|_, window, _| window.minimize_window())
-                        .child("—"),
+                        .child(miuix_icon(MiuixIcon::WinMin, 13.0, t.text_secondary)),
                 )
                 .child(
                     div()
                         .id("win-max")
                         .w(px(34.0))
                         .h(px(28.0))
-                        .rounded(px(7.0))
+                        .rounded(px(8.0))
                         .flex()
                         .items_center()
                         .justify_center()
-                        .text_size(px(11.5))
-                        .text_color(t.text_secondary)
-                        .hover(|s| s.bg(t.bg_card_hover).text_color(t.text_primary))
+                        .hover(|s| s.bg(t.bg_card_hover))
+                        .active(|s| s.bg(t.bg_elevated))
                         .window_control_area(WindowControlArea::Max)
                         .cursor_pointer()
                         .on_click(|_, window, _| window.zoom_window())
-                        .child("□"),
+                        .child(miuix_icon(MiuixIcon::WinMax, 13.0, t.text_secondary)),
                 )
                 .child(
                     div()
                         .id("win-close")
                         .w(px(34.0))
                         .h(px(28.0))
-                        .rounded(px(7.0))
+                        .rounded(px(8.0))
                         .flex()
                         .items_center()
                         .justify_center()
-                        .text_size(px(13.5))
-                        .text_color(t.text_secondary)
-                        .hover(|s| s.bg(rgb(0xE11D48)).text_color(rgb(0xFFFFFF)))
+                        .hover(|s| s.bg(rgb(0xE94634)))
+                        .active(|s| s.bg(rgb(0xC93626)))
                         .window_control_area(WindowControlArea::Close)
                         .cursor_pointer()
                         .on_click(cx.listener(|this, _, window, _| {
@@ -172,7 +168,7 @@ pub fn render_titlebar(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl IntoEle
                                 window.remove_window();
                             }
                         }))
-                        .child("×"),
+                        .child(miuix_icon(MiuixIcon::Close, 13.5, t.text_secondary)),
                 ),
         )
 }

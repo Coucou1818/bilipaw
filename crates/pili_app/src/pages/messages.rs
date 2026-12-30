@@ -1,7 +1,8 @@
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 
-use crate::components::miuix::miuix_card;
+use crate::components::icons::{miuix_icon, MiuixIcon};
+use crate::components::miuix::{miuix_card, miuix_chip};
 use crate::state::PiliApp;
 
 /// M5-C Message Center & Private DM Inbox Page (Replies / @Mentions / Likes / DM sessions).
@@ -66,13 +67,15 @@ pub fn render_messages_page(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl In
                 .child(
                     div()
                         .id("msg-refresh-btn")
-                        .h(px(32.0))
-                        .px(px(13.0))
-                        .rounded(px(10.0))
+                        .h(px(34.0))
+                        .px(px(14.0))
+                        .rounded(px(11.0))
                         .bg(t.nav_active_bg)
-                        .hover(|s| s.opacity(0.85))
+                        .hover(|s| s.opacity(0.88))
+                        .active(|s| s.opacity(0.78))
                         .flex()
                         .items_center()
+                        .gap(px(6.0))
                         .text_size(px(12.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(t.nav_active_fg)
@@ -85,16 +88,25 @@ pub fn render_messages_page(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl In
                                 this.open_login_modal(cx);
                             }
                         }))
+                        .child(miuix_icon(
+                            if !app.user.is_login {
+                                MiuixIcon::QrCode
+                            } else {
+                                MiuixIcon::Refresh
+                            },
+                            13.5,
+                            t.nav_active_fg,
+                        ))
                         .child(if !app.user.is_login {
                             "去扫码登录"
                         } else if app.messages_loading {
-                            "↻ 加载中..."
+                            "加载中..."
                         } else {
-                            "↻ 刷新消息"
+                            "刷新消息"
                         }),
                 ),
         )
-        // Category Tabs
+        // Standardized Miuix Category Filter Chips (`h=30px, rounded=10px`)
         .child(
             div()
                 .flex()
@@ -102,37 +114,17 @@ pub fn render_messages_page(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl In
                 .gap(px(8.0))
                 .children(tabs.into_iter().map(|(key, label)| {
                     let active = app.messages_tab == key;
-                    div()
-                        .id(SharedString::from(format!("msg-tab-{key}")))
-                        .h(px(32.0))
-                        .px(px(14.0))
-                        .rounded(px(13.0))
-                        .bg(if active { t.nav_active_bg } else { t.bg_surface })
-                        .border_1()
-                        .border_color(if active {
-                            t.accent_blue.opacity(0.5)
-                        } else {
-                            t.border_subtle
-                        })
-                        .hover(|s| s.bg(t.bg_card_hover))
-                        .flex()
-                        .items_center()
-                        .text_size(px(12.5))
-                        .font_weight(if active {
-                            FontWeight::SEMIBOLD
-                        } else {
-                            FontWeight::NORMAL
-                        })
-                        .text_color(if active {
-                            t.nav_active_fg
-                        } else {
-                            t.text_secondary
-                        })
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |this, _, _, cx| {
+                    miuix_chip(
+                        SharedString::from(format!("msg-tab-{key}")),
+                        None,
+                        label,
+                        active,
+                        false,
+                        t,
+                        cx.listener(move |this, _, _, cx| {
                             this.set_messages_tab(key, cx);
-                        }))
-                        .child(label)
+                        }),
+                    )
                 })),
         )
         .when_some(app.messages_error.clone(), |d, err| {

@@ -81,6 +81,7 @@ pub fn set_fullscreen_hint(enabled: bool) {
     FULLSCREEN_HINT.store(enabled, Ordering::Release);
 }
 static SAVED_PLACEMENT: Mutex<Option<(RECT, bool)>> = Mutex::new(None);
+static LAST_CHILD_BOUNDS: Mutex<(bool, i32, i32, i32, i32)> = Mutex::new((false, 0, 0, 0, 0));
 static CMD_QUEUE: OnceLock<Mutex<VecDeque<NativeCommand>>> = OnceLock::new();
 static SMTC_STATE: OnceLock<Mutex<Option<SmtcHandle>>> = OnceLock::new();
 static SMTC_LAST: Mutex<(String, String, bool, bool)> = Mutex::new((String::new(), String::new(), false, false));
@@ -192,12 +193,22 @@ pub fn set_mini_pip_window(enabled: bool) {
                 ..Default::default()
             };
             let mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-            let (x, y) = if GetMonitorInfoW(mon, &mut mi).as_bool() {
-                (mi.rcWork.right - 460 - 24, mi.rcWork.bottom - 270 - 24)
+            let (x, y, pip_w, pip_h) = if GetMonitorInfoW(mon, &mut mi).as_bool() {
+                let mon_w = (mi.rcMonitor.right - mi.rcMonitor.left).max(1280) as f32;
+                let dpi_scale = (mon_w / 1920.0).clamp(1.0, 2.25);
+                let pw = (460.0 * dpi_scale).round() as i32;
+                let ph = (270.0 * dpi_scale).round() as i32;
+                let pad = (24.0 * dpi_scale).round() as i32;
+                (
+                    mi.rcWork.right - pw - pad,
+                    mi.rcWork.bottom - ph - pad,
+                    pw,
+                    ph,
+                )
             } else {
-                (100, 100)
+                (100, 100, 460, 270)
             };
-            let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, 460, 270, SWP_NOACTIVATE);
+            let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, pip_w, pip_h, SWP_NOACTIVATE);
         } else {
             let _ = SetWindowPos(
                 hwnd,
@@ -618,15 +629,28 @@ pub fn ensure_video_child_hwnd() -> Option<isize> {
     }
 }
 
-/// Updates visibility & pixel bounds of the zero-copy child video `HWND` (hides cleanly on overlays/route exit).
+/// Updates visibility & pixel bounds of the zero-copy child video `HWND` (deduplicated to avoid 60Hz `WM_SIZE` spam).
 pub fn sync_video_child_hwnd(visible: bool, x: i32, y: i32, w: i32, h: i32) {
     let raw = CHILD_VIDEO_HWND.load(Ordering::Acquire);
     if raw == 0 {
         return;
     }
+    let eff_vis = visible && w > 8 && h > 8;
+    let next_state = if eff_vis {
+        (true, x, y, w, h)
+    } else {
+        (false, 0, 0, 0, 0)
+    };
+    {
+        let mut last = LAST_CHILD_BOUNDS.lock();
+        if *last == next_state {
+            return;
+        }
+        *last = next_state;
+    }
     unsafe {
         let child = HWND(raw as *mut _);
-        if visible && w > 8 && h > 8 {
+        if eff_vis {
             let _ = SetWindowPos(child, None, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
             let _ = ShowWindow(child, SW_SHOW);
         } else {

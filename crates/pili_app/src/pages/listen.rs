@@ -1,6 +1,7 @@
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 
+use crate::components::icons::{miuix_icon, MiuixIcon};
 use crate::components::miuix::miuix_card;
 use crate::state::{format_time, PiliApp, Route};
 
@@ -80,40 +81,55 @@ pub fn render_listen_page(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl Into
                                 .gap(px(10.0))
                                 .child(
                                     div()
+                                        .h(px(28.0))
                                         .px(px(10.0))
-                                        .py(px(4.0))
-                                        .rounded(px(10.0))
-                                        .bg(t.accent_blue_soft)
+                                        .rounded(px(9.0))
+                                        .bg(t.nav_active_bg)
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(6.0))
                                         .text_size(px(11.5))
                                         .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(t.accent_blue)
-                                        .child("♫ 纯音频省电模式 · vid=no"),
+                                        .text_color(t.nav_active_fg)
+                                        .child(miuix_icon(
+                                            MiuixIcon::Headphones,
+                                            13.0,
+                                            t.nav_active_fg,
+                                        ))
+                                        .child("纯音频省电模式 · vid=no"),
                                 )
                                 .when_some(app.listen_sleep_remaining_secs, |d, rem| {
                                     d.child(
                                         div()
+                                            .h(px(28.0))
                                             .px(px(9.0))
-                                            .py(px(4.0))
-                                            .rounded(px(10.0))
+                                            .rounded(px(9.0))
                                             .bg(t.accent_pink.opacity(0.18))
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(5.0))
                                             .font_family(t.font_mono)
                                             .text_size(px(11.0))
                                             .text_color(t.accent_pink)
-                                            .child(format!("☾ 定时 {}", format_time(rem as f64))),
+                                            .child(miuix_icon(MiuixIcon::Moon, 12.0, t.accent_pink))
+                                            .child(format!("定时 {}", format_time(rem as f64))),
                                     )
                                 }),
                         )
                         .child(
                             div()
                                 .id("listen-back-video")
-                                .h(px(30.0))
-                                .px(px(12.0))
+                                .h(px(32.0))
+                                .px(px(13.0))
                                 .rounded(px(10.0))
                                 .bg(t.bg_elevated)
                                 .hover(|s| s.bg(t.bg_card_hover))
+                                .active(|s| s.opacity(0.84))
                                 .flex()
                                 .items_center()
+                                .gap(px(6.0))
                                 .text_size(px(12.0))
+                                .font_weight(FontWeight::MEDIUM)
                                 .text_color(t.text_primary)
                                 .cursor_pointer()
                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -133,7 +149,8 @@ pub fn render_listen_page(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl Into
                                         this.show_toast("已恢复视频解码模式", cx);
                                     }
                                 }))
-                                .child("▣ 切回视频播放"),
+                                .child(miuix_icon(MiuixIcon::Theater, 14.0, t.text_primary))
+                                .child("切回视频播放"),
                         ),
                 )
                 // Center: Cover disc + title + 24-band live audio level visualizer
@@ -163,10 +180,7 @@ pub fn render_listen_page(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl Into
                                         .rounded(px(20.0))
                                         .object_fit(ObjectFit::Cover)
                                         .into_any_element(),
-                                    None => div()
-                                        .text_size(px(52.0))
-                                        .text_color(t.accent_blue)
-                                        .child("♫")
+                                    None => miuix_icon(MiuixIcon::Headphones, 56.0, t.accent_blue)
                                         .into_any_element(),
                                 }),
                         )
@@ -261,6 +275,18 @@ pub fn render_listen_page(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl Into
                                                 this.seek_ratio(r as f64, cx);
                                             }),
                                         )
+                                        .on_mouse_move(cx.listener(
+                                            |this, ev: &MouseMoveEvent, _, cx| {
+                                                if ev.pressed_button == Some(MouseButton::Left) {
+                                                    let (bar_x, bar_w) =
+                                                        *this.listen_bar_bounds.lock();
+                                                    let x: f32 = ev.position.x.into();
+                                                    let r = ((x - bar_x) / bar_w.max(1.0))
+                                                        .clamp(0.0, 1.0);
+                                                    this.seek_ratio(r as f64, cx);
+                                                }
+                                            },
+                                        ))
                                         .child(
                                             div()
                                                 .w_full()
@@ -275,6 +301,19 @@ pub fn render_listen_page(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl Into
                                                         .rounded_full()
                                                         .bg(t.accent_blue),
                                                 ),
+                                        )
+                                        .child(
+                                            div()
+                                                .absolute()
+                                                .left(relative(ratio.clamp(0.005, 0.992)))
+                                                .ml(px(-6.0))
+                                                .w(px(12.0))
+                                                .h(px(12.0))
+                                                .rounded_full()
+                                                .bg(rgb(0xFFFFFF))
+                                                .border_2()
+                                                .border_color(t.accent_blue)
+                                                .shadow_sm(),
                                         ),
                                 )
                                 .child(
@@ -296,12 +335,22 @@ pub fn render_listen_page(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl Into
                                 .items_center()
                                 .justify_center()
                                 .gap(px(14.0))
-                                .child(listen_round_btn("listen-prev", "⏮", t, cx.listener(|this, _, _, cx| {
-                                    this.listen_play_prev(cx);
-                                })))
-                                .child(listen_pill_btn("listen-back15", "-15s", t, cx.listener(|this, _, _, cx| {
-                                    this.seek_relative(-15.0, cx);
-                                })))
+                                .child(listen_round_btn(
+                                    "listen-prev",
+                                    MiuixIcon::SkipPrev,
+                                    t,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.listen_play_prev(cx);
+                                    }),
+                                ))
+                                .child(listen_pill_btn(
+                                    "listen-back15",
+                                    "-15s",
+                                    t,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.seek_relative(-15.0, cx);
+                                    }),
+                                ))
                                 .child(
                                     div()
                                         .id("listen-play-pause")
@@ -309,25 +358,42 @@ pub fn render_listen_page(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl Into
                                         .h(px(58.0))
                                         .rounded_full()
                                         .bg(t.accent_blue)
-                                        .hover(|s| s.opacity(0.9))
+                                        .hover(|s| s.opacity(0.92))
+                                        .active(|s| s.opacity(0.82))
                                         .shadow_md()
                                         .flex()
                                         .items_center()
                                         .justify_center()
-                                        .text_size(px(22.0))
-                                        .text_color(rgb(0xFFFFFF))
                                         .cursor_pointer()
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.toggle_play_pause(cx);
                                         }))
-                                        .child(if playing { "❚❚" } else { "▶" }),
+                                        .child(miuix_icon(
+                                            if playing {
+                                                MiuixIcon::Pause
+                                            } else {
+                                                MiuixIcon::Play
+                                            },
+                                            24.0,
+                                            rgb(0xFFFFFF),
+                                        )),
                                 )
-                                .child(listen_pill_btn("listen-fwd15", "+15s", t, cx.listener(|this, _, _, cx| {
-                                    this.seek_relative(15.0, cx);
-                                })))
-                                .child(listen_round_btn("listen-next", "⏭", t, cx.listener(|this, _, _, cx| {
-                                    this.listen_play_next(cx);
-                                }))),
+                                .child(listen_pill_btn(
+                                    "listen-fwd15",
+                                    "+15s",
+                                    t,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.seek_relative(15.0, cx);
+                                    }),
+                                ))
+                                .child(listen_round_btn(
+                                    "listen-next",
+                                    MiuixIcon::SkipNext,
+                                    t,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.listen_play_next(cx);
+                                    }),
+                                )),
                         )
                         // Speed + Volume + Sleep Timer bar
                         .child(
@@ -548,7 +614,7 @@ pub fn render_listen_page(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl Into
                                             cx.stop_propagation();
                                             this.remove_listen_queue(i, cx);
                                         }))
-                                        .child("×"),
+                                        .child(miuix_icon(MiuixIcon::Close, 12.0, t.text_muted)),
                                 )
                         })),
                 ),
@@ -557,7 +623,7 @@ pub fn render_listen_page(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl Into
 
 fn listen_round_btn(
     id: &'static str,
-    label: &'static str,
+    icon: MiuixIcon,
     t: &crate::theme::MiuixTheme,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
@@ -568,14 +634,13 @@ fn listen_round_btn(
         .rounded_full()
         .bg(t.bg_elevated)
         .hover(|s| s.bg(t.bg_card_hover))
+        .active(|s| s.opacity(0.82))
         .flex()
         .items_center()
         .justify_center()
-        .text_size(px(16.0))
-        .text_color(t.text_primary)
         .cursor_pointer()
         .on_click(on_click)
-        .child(label)
+        .child(miuix_icon(icon, 17.5, t.text_primary))
 }
 
 fn listen_pill_btn(

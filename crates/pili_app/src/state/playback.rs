@@ -39,7 +39,7 @@ impl PiliApp {
                 .spawn(async move { bili.like_video(aid, next) })
                 .await;
             let _ = this.update(cx, |app, cx| match res {
-                Ok(()) => app.show_toast(if next { "👍 点赞成功" } else { "已取消点赞" }, cx),
+                Ok(()) => app.show_toast(if next { "点赞成功" } else { "已取消点赞" }, cx),
                 Err(e) => {
                     app.liked = !next;
                     app.show_toast(format!("点赞失败：{e}"), cx);
@@ -108,7 +108,7 @@ impl PiliApp {
             let _ = this.update(cx, |app, cx| match res {
                 Ok(()) => app.show_toast(
                     if next {
-                        "★ 已收藏至默认收藏夹"
+                        "已收藏至默认收藏夹"
                     } else {
                         "已从默认收藏夹移除"
                     },
@@ -147,7 +147,7 @@ impl PiliApp {
             let _ = this.update(cx, |app, cx| match res {
                 Ok(()) => app.show_toast(
                     if next {
-                        format!("✓ 已关注 UP 主「{up_name}」")
+                        format!("已关注 UP 主「{up_name}」")
                     } else {
                         format!("已取消关注「{up_name}」")
                     },
@@ -238,7 +238,7 @@ impl PiliApp {
                                 merged_count: 1,
                             },
                         );
-                        app.show_toast("✓ 弹幕已发射至 B 站！", cx);
+                        app.show_toast("弹幕已发送至 B 站", cx);
                     }
                     Err(e) => {
                         app.danmaku_draft = text;
@@ -304,7 +304,7 @@ impl PiliApp {
         self.anims.quality_popover.set_target(0.0);
         self.anims.audio_popover.set_target(0.0);
         self.player_loading = true;
-        self.player_status = format!("⚡ 极速解析 {} 多 CDN 播放流...", bvid).into();
+        self.player_status = format!("正在解析 {} 高清多 CDN 播放流...", bvid).into();
         self.liked = false;
         self.coined = false;
         self.faved = false;
@@ -675,6 +675,10 @@ impl PiliApp {
             .map(|p| p.videos.len().saturating_sub(1))
             .unwrap_or(0);
         let next = stream_idx.min(max_idx);
+        if let Some(v) = self.play_data.as_ref().and_then(|p| p.videos.get(next)) {
+            self.preferred_qn = v.id;
+            self.save_settings();
+        }
         if next == self.selected_stream_idx && self.mpv_snap.has_media {
             cx.notify();
             return;
@@ -682,6 +686,146 @@ impl PiliApp {
         let cur_pos = self.effective_pos_dur().0;
         self.selected_stream_idx = next;
         self.start_current_stream(cur_pos, cx);
+    }
+
+    /// Switches to a target quality tier (`qn`), automatically picking user's preferred codec
+    /// or re-negotiating `playurl` if the higher tier wasn't in the initial stream set.
+    pub fn switch_quality_tier(&mut self, target_qn: u32, cx: &mut Context<Self>) {
+        self.show_quality_menu = false;
+        self.anims.quality_popover.set_target(0.0);
+
+        if let Some(idx) = self
+            .play_data
+            .as_ref()
+            .and_then(|pd| pd.stream_idx_for(target_qn, &self.preferred_codec))
+        {
+            self.switch_quality(idx, cx);
+            return;
+        }
+
+        // Tier is not yet in `videos`: check login / VIP or re-fetch playurl with `qn = target_qn`
+        if !self.user.is_login && target_qn > 80 {
+            self.show_toast(
+                format!(
+                    "「{}」需扫码登录 B 站账号后解锁",
+                    pili_bili::quality_label(target_qn)
+                ),
+                cx,
+            );
+            self.open_login_modal(cx);
+            return;
+        }
+
+        let cur_pos = self.effective_pos_dur().0;
+        let cid = self
+            .episodes
+            .get(self.current_episode)
+            .map(|e| e.cid)
+            .filter(|&c| c > 0)
+            .or_else(|| self.video_detail.as_ref().map(|d| d.cid))
+            .unwrap_or(0);
+        if cid == 0 {
+            return;
+        }
+
+        self.preferred_qn = target_qn;
+        self.save_settings();
+        let pref_codec = self.preferred_codec.clone();
+        let bili = Arc::clone(&self.bili);
+        let gen = self.play_generation;
+
+        if let Some(ep) = self
+            .active_pgc_episodes
+            .get(self.current_episode)
+            .cloned()
+        {
+            let ep_id = ep.ep_id;
+            cx.spawn(async move |this: WeakEntity<PiliApp>, cx: &mut AsyncApp| {
+                let res = cx
+                    .background_executor()
+                    .spawn(async move { bili.fetch_pgc_playurl(ep_id, cid, target_qn) })
+                    .await;
+                let _ = this.update(cx, |app, cx| {
+                    if app.play_generation != gen {
+                        return;
+                    }
+                    if let Ok(pd) = res {
+                        if let Some(idx) = pd.stream_idx_for(target_qn, &pref_codec) {
+                            app.play_data = Some(pd);
+                            app.selected_stream_idx = idx;
+                            app.start_current_stream(cur_pos, cx);
+                        } else {
+                            app.show_toast(
+                                format!(
+                                    "当前账号未解锁「{}」（可能需要大会员）",
+                                    pili_bili::quality_label(target_qn)
+                                ),
+                                cx,
+                            );
+                        }
+                    }
+                });
+            })
+            .detach();
+            return;
+        }
+
+        if let Some(bvid) = self.current_bvid.clone() {
+            cx.spawn(async move |this: WeakEntity<PiliApp>, cx: &mut AsyncApp| {
+                let res = cx
+                    .background_executor()
+                    .spawn(async move { bili.fetch_playurl(&bvid, cid, target_qn) })
+                    .await;
+                let _ = this.update(cx, |app, cx| {
+                    if app.play_generation != gen {
+                        return;
+                    }
+                    if let Ok(pd) = res {
+                        if let Some(idx) = pd.stream_idx_for(target_qn, &pref_codec) {
+                            app.play_data = Some(pd);
+                            app.selected_stream_idx = idx;
+                            app.start_current_stream(cur_pos, cx);
+                        } else {
+                            app.show_toast(
+                                format!(
+                                    "当前账号未解锁「{}」（可能需要大会员）",
+                                    pili_bili::quality_label(target_qn)
+                                ),
+                                cx,
+                            );
+                        }
+                    }
+                });
+            })
+            .detach();
+        }
+    }
+
+    /// Switches the active video codec (`HEVC` / `AV1` / `AVC`) seamlessly at current timestamp.
+    pub fn switch_stream_codec(&mut self, codec: &'static str, cx: &mut Context<Self>) {
+        self.preferred_codec = codec.to_string();
+        self.save_settings();
+        let Some(pd) = self.play_data.as_ref() else {
+            cx.notify();
+            return;
+        };
+        let active_qn = pd
+            .videos
+            .get(self.selected_stream_idx)
+            .map(|v| v.id)
+            .unwrap_or(self.preferred_qn);
+        let next_idx = pd
+            .videos
+            .iter()
+            .position(|v| v.id == active_qn && v.codec.eq_ignore_ascii_case(codec))
+            .unwrap_or_else(|| pd.preferred_stream_idx(active_qn, codec));
+        if next_idx != self.selected_stream_idx {
+            let cur_pos = self.effective_pos_dur().0;
+            self.selected_stream_idx = next_idx;
+            self.start_current_stream(cur_pos, cx);
+        } else {
+            self.show_toast(format!("编码偏好已切换为 {codec}"), cx);
+        }
     }
 
     pub fn switch_episode(&mut self, ep_idx: usize, cx: &mut Context<Self>) {

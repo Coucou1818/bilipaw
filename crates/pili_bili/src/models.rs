@@ -157,6 +157,8 @@ impl VolumeMeta {
 #[derive(Debug, Clone)]
 pub struct PlayUrlData {
     pub quality: u32,
+    pub accept_quality: Vec<u32>,
+    pub accept_description: Vec<String>,
     pub videos: Vec<DashStream>,
     pub audios: Vec<DashStream>,
     pub durl_fallback: Vec<String>,
@@ -188,6 +190,65 @@ impl PlayUrlData {
             return i;
         }
         0
+    }
+
+    /// Finds the exact unlocked stream index for `(target_qn, preferred_codec)` if available.
+    pub fn stream_idx_for(&self, target_qn: u32, preferred_codec: &str) -> Option<usize> {
+        self.videos
+            .iter()
+            .position(|v| v.id == target_qn && v.codec.eq_ignore_ascii_case(preferred_codec))
+            .or_else(|| self.videos.iter().position(|v| v.id == target_qn))
+    }
+
+    /// Returns all available codecs (in priority order HEVC / AV1 / AVC) for a given quality ID.
+    pub fn codecs_for_qn(&self, qn: u32) -> Vec<String> {
+        let mut out = Vec::new();
+        for v in &self.videos {
+            if v.id == qn && !out.iter().any(|c: &String| c.eq_ignore_ascii_case(&v.codec)) {
+                out.push(v.codec.clone());
+            }
+        }
+        out
+    }
+
+    /// Returns all distinct quality tiers `(qn, label, unlocked, max_mbps)` sorted highest-first,
+    /// combining unlocked DASH streams with `accept_quality` tiers that require login or VIP.
+    pub fn quality_tiers(&self) -> Vec<(u32, String, bool, f64)> {
+        let mut ids: Vec<u32> = Vec::new();
+        for v in &self.videos {
+            if !ids.contains(&v.id) {
+                ids.push(v.id);
+            }
+        }
+        for &aq in &self.accept_quality {
+            if aq > 0 && !ids.contains(&aq) {
+                ids.push(aq);
+            }
+        }
+        ids.sort_by(|a, b| b.cmp(a));
+
+        ids.into_iter()
+            .map(|id| {
+                let unlocked = self.videos.iter().any(|v| v.id == id);
+                let max_bw = self
+                    .videos
+                    .iter()
+                    .filter(|v| v.id == id)
+                    .map(|v| v.bandwidth)
+                    .max()
+                    .unwrap_or(0);
+                let mbps = (max_bw as f64) / 1_000_000.0;
+                let desc = self
+                    .accept_quality
+                    .iter()
+                    .position(|&x| x == id)
+                    .and_then(|i| self.accept_description.get(i))
+                    .filter(|s| !s.trim().is_empty())
+                    .cloned()
+                    .unwrap_or_else(|| quality_label(id).to_string());
+                (id, desc, unlocked, mbps)
+            })
+            .collect()
     }
 }
 

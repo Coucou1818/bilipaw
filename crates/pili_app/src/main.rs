@@ -16,6 +16,7 @@ use gpui::*;
 use pili_mpv::AudioNormMode;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
+use crate::components::icons::{miuix_icon, MiuixIcon};
 use crate::components::login_modal::render_login_modal;
 use crate::components::nav_rail::render_nav_rail;
 use crate::components::overlays::{
@@ -249,14 +250,20 @@ impl Render for PiliApp {
             .when_some(self.ocr_result_text.clone(), |d, txt| {
                 d.child(render_ocr_modal(self, &txt, cx))
             })
-            // 5. Floating Miuix Toast Pill with Folme Spring Slide
+            // 9. HyperOS 2 Top Floating Capsule Toast (Folme Spring Enter/Exit — never overlaps Player Bar!)
             .when_some(self.toast_msg.clone(), |d, msg| {
-                let tp = self.anims.toast_slide.value.clamp(0.0, 1.15);
-                let bottom_px = 10.0 + tp * 18.0;
+                let is_immersive_stage = (self.route == Route::Player
+                    && (self.mini_player_mode || self.video_fullscreen))
+                    || (self.route == Route::Live
+                        && self.active_live.is_some()
+                        && self.video_fullscreen);
+                let base_top = if is_immersive_stage { 18.0 } else { 46.0 };
+                let tp = self.anims.toast_slide.value.clamp(0.0, 1.12);
+                let top_px = (base_top - 16.0 + tp * 16.0).max(8.0);
                 d.child(
                     div()
                         .absolute()
-                        .bottom(px(bottom_px))
+                        .top(px(top_px))
                         .left_0()
                         .right_0()
                         .flex()
@@ -264,16 +271,34 @@ impl Render for PiliApp {
                         .opacity(tp.clamp(0.0, 1.0))
                         .child(
                             div()
+                                .h(px(36.0))
                                 .px(px(16.0))
-                                .py(px(9.0))
-                                .rounded(px(14.0))
-                                .bg(rgb(0x242424))
+                                .rounded(px(18.0))
+                                .bg(if self.theme.is_dark {
+                                    rgba(0x222428F4)
+                                } else {
+                                    rgba(0x1E2024F2)
+                                })
                                 .border_1()
-                                .border_color(rgb(0x393939))
-                                .shadow_lg()
-                                .text_size(px(12.5))
-                                .text_color(rgb(0xF2F2F2))
-                                .child(msg),
+                                .border_color(rgba(0xFFFFFF22))
+                                .shadow_xl()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .child(
+                                    div()
+                                        .w(px(6.5))
+                                        .h(px(6.5))
+                                        .rounded_full()
+                                        .bg(self.theme.accent_cyan),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(12.5))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(rgb(0xF5F6F8))
+                                        .child(msg),
+                                ),
                         ),
                 )
             })
@@ -289,17 +314,41 @@ fn render_command_palette(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl Into
     let has_text = !query.is_empty() || !marked.is_empty();
     let detected_bvid = pili_bili::extract_bvid(&query);
 
-    let items: [(&'static str, &'static str, &'static str); 6] = [
-        ("🔑", "哔哩哔哩扫码登录 / 账号管理（解锁 4K 与个性推荐）", "Account"),
-        ("▶", "打开本地视频文件（实测 libmpv 硬解 + 音量均衡）", "Local"),
-        ("♫", "切换音频均衡：动态响度增强（推荐）", "dynaudnorm+"),
-        ("♫", "切换音频均衡：预设 loudnorm（EBU R128 2-Pass）", "loudnorm"),
-        ("⚡", "触发 Rust 多 CDN 并发节点测速优选", "pili_core"),
-        ("◐", "切换 Miuix 深色 / 浅色外观主题", "Theme"),
+    let items: [(MiuixIcon, &'static str, &'static str); 6] = [
+        (
+            MiuixIcon::QrCode,
+            "哔哩哔哩扫码登录 / 账号管理（解锁 4K 与个性推荐）",
+            "Account",
+        ),
+        (
+            MiuixIcon::Play,
+            "打开本地视频文件（实测 libmpv 硬解 + 音量均衡）",
+            "Local",
+        ),
+        (
+            MiuixIcon::Headphones,
+            "切换音频均衡：动态响度增强（推荐）",
+            "dynaudnorm+",
+        ),
+        (
+            MiuixIcon::Headphones,
+            "切换音频均衡：预设 loudnorm（EBU R128 2-Pass）",
+            "loudnorm",
+        ),
+        (
+            MiuixIcon::Bolt,
+            "触发 Rust 多 CDN 并发节点测速优选",
+            "pili_core",
+        ),
+        (
+            MiuixIcon::ThemeHalf,
+            "切换 Miuix 深色 / 浅色外观主题",
+            "Theme",
+        ),
     ];
 
     let mp = app.anims.palette_modal.value.clamp(0.0, 1.08);
-    let top_pad = 82.0 - (mp - 1.0) * 18.0 + (1.0 - mp.min(1.0)) * 18.0;
+    let top_pad = 82.0 - (mp - 1.0) * 14.0 + (1.0 - mp.min(1.0)) * 16.0;
 
     div()
         .id("cmd-palette-backdrop")
@@ -337,7 +386,7 @@ fn render_command_palette(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl Into
                     div()
                         .relative()
                         .h(px(44.0))
-                        .px(px(12.0))
+                        .px(px(14.0))
                         .rounded(px(14.0))
                         .bg(t.bg_card)
                         .border_1()
@@ -368,13 +417,8 @@ fn render_command_palette(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl Into
                                 .overflow_hidden()
                                 .flex()
                                 .items_center()
-                                .gap(px(8.0))
-                                .child(
-                                    div()
-                                        .text_size(px(14.0))
-                                        .text_color(t.accent_blue)
-                                        .child("🔍"),
-                                )
+                                .gap(px(9.0))
+                                .child(miuix_icon(MiuixIcon::Search, 15.5, t.accent_blue))
                                 .child(if has_text {
                                     div()
                                         .flex()
@@ -416,22 +460,21 @@ fn render_command_palette(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl Into
                                     d.child(
                                         div()
                                             .id("cmd-clear-query")
-                                            .w(px(24.0))
-                                            .h(px(24.0))
-                                            .rounded(px(7.0))
+                                            .w(px(26.0))
+                                            .h(px(26.0))
+                                            .rounded(px(8.0))
                                             .hover(|s| s.bg(t.bg_elevated))
+                                            .active(|s| s.opacity(0.8))
                                             .flex()
                                             .items_center()
                                             .justify_center()
-                                            .text_size(px(13.0))
-                                            .text_color(t.text_muted)
                                             .cursor_pointer()
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.search_query.clear();
                                                 this.search_marked_text.clear();
                                                 cx.notify();
                                             }))
-                                            .child("×"),
+                                            .child(miuix_icon(MiuixIcon::Close, 13.0, t.text_muted)),
                                     )
                                 })
                                 .child(
@@ -439,9 +482,10 @@ fn render_command_palette(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl Into
                                         .id("cmd-submit-search")
                                         .h(px(30.0))
                                         .px(px(12.0))
-                                        .rounded(px(9.0))
+                                        .rounded(px(10.0))
                                         .bg(t.accent_blue)
-                                        .hover(|s| s.bg(rgb(0x3B8BFF)))
+                                        .hover(|s| s.opacity(0.92))
+                                        .active(|s| s.opacity(0.82))
                                         .flex()
                                         .items_center()
                                         .text_size(px(12.0))
@@ -458,18 +502,21 @@ fn render_command_palette(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl Into
                                             }
                                         }))
                                         .child(if detected_bvid.is_some() {
-                                            "空降播放 ↵"
+                                            "空降播放"
                                         } else {
-                                            "搜索 ↵"
+                                            "搜索"
                                         }),
                                 ),
                         ),
                 )
                 // Contextual search/BV action banner when user has typed text
                 .when(has_text, |d| {
-                    let action_text = match &detected_bvid {
-                        Some(bv) => format!("🚀 直接空降播放 B 站视频：{bv}"),
-                        None => format!("🔎 在 B 站全站搜索「{query}{marked}」"),
+                    let (action_icon, action_text) = match &detected_bvid {
+                        Some(bv) => (MiuixIcon::Play, format!("直接空降播放 B 站视频：{bv}")),
+                        None => (
+                            MiuixIcon::Search,
+                            format!("在 B 站全站搜索「{query}{marked}」"),
+                        ),
                     };
                     d.child(
                         div()
@@ -480,6 +527,7 @@ fn render_command_palette(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl Into
                             .bg(t.accent_blue_soft)
                             .border_1()
                             .border_color(t.accent_blue)
+                            .active(|s| s.opacity(0.85))
                             .flex()
                             .items_center()
                             .justify_between()
@@ -493,16 +541,23 @@ fn render_command_palette(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl Into
                             }))
                             .child(
                                 div()
-                                    .text_size(px(13.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(t.text_primary)
-                                    .child(action_text),
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.0))
+                                    .child(miuix_icon(action_icon, 14.5, t.accent_blue))
+                                    .child(
+                                        div()
+                                            .text_size(px(13.0))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(t.text_primary)
+                                            .child(action_text),
+                                    ),
                             )
                             .child(
                                 div()
                                     .font_family(t.font_mono)
                                     .text_size(px(10.5))
-                                    .text_color(t.accent_cyan)
+                                    .text_color(t.accent_blue)
                                     .child("ENTER"),
                             ),
                     )
@@ -515,6 +570,7 @@ fn render_command_palette(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl Into
                         .px(px(12.0))
                         .rounded(px(12.0))
                         .hover(|s| s.bg(t.bg_card_hover))
+                        .active(|s| s.bg(t.bg_elevated))
                         .flex()
                         .items_center()
                         .justify_between()
@@ -539,7 +595,7 @@ fn render_command_palette(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl Into
                                 .flex()
                                 .items_center()
                                 .gap(px(10.0))
-                                .child(div().text_size(px(14.0)).text_color(t.accent_blue).child(icon))
+                                .child(miuix_icon(icon, 15.0, t.accent_blue))
                                 .child(div().text_size(px(12.5)).text_color(t.text_primary).child(label)),
                         )
                         .child(

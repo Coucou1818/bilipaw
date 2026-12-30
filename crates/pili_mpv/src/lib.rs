@@ -168,6 +168,7 @@ pub struct MpvEngine {
     latest_frame: Arc<Mutex<Option<VideoFrame>>>,
     frame_seq: Arc<AtomicU64>,
     cached_shaders: Mutex<String>,
+    cached_render_size: Mutex<(u32, u32)>,
 }
 
 struct RenderWakeFlag(AtomicBool);
@@ -187,6 +188,7 @@ impl MpvEngine {
             latest_frame: Arc::new(Mutex::new(None)),
             frame_seq: Arc::new(AtomicU64::new(0)),
             cached_shaders: Mutex::new(String::new()),
+            cached_render_size: Mutex::new((2560, 1440)),
         };
         engine.restart_backend(None);
         engine
@@ -240,11 +242,13 @@ impl MpvEngine {
         let frame_bg = Arc::clone(&self.latest_frame);
         let seq_bg = Arc::clone(&self.frame_seq);
         let initial_shaders = self.cached_shaders.lock().clone();
+        let (init_rw, init_rh) = *self.cached_render_size.lock();
 
         let _ = tx.send(Cmd::SetNorm(saved_norm));
         let _ = tx.send(Cmd::SetVolume(saved_vol));
         let _ = tx.send(Cmd::SetHwdec(saved_hwdec));
         let _ = tx.send(Cmd::SetHdrTonemap(saved_curve));
+        let _ = tx.send(Cmd::SetRenderSize(init_rw, init_rh));
         if saved_audio_only {
             let _ = tx.send(Cmd::SetAudioOnly(true));
         }
@@ -401,8 +405,18 @@ impl MpvEngine {
         self.send(Cmd::SetSpeed(clamped));
     }
 
+    /// Updates the physical pixel viewport ceiling for the GPUI software render context (up to 4K 3840x2160).
+    /// Deduplicated so calling every layout frame costs zero channel traffic unless bounds change by >= 16px.
     pub fn set_render_size(&self, w: u32, h: u32) {
-        self.send(Cmd::SetRenderSize(w.clamp(320, 1920), h.clamp(180, 1080)));
+        let cw = ((w.clamp(320, 3840) + 7) / 8) * 8;
+        let ch = ((h.clamp(180, 2160) + 1) / 2) * 2;
+        let mut guard = self.cached_render_size.lock();
+        if (cw as i32 - guard.0 as i32).abs() < 16 && (ch as i32 - guard.1 as i32).abs() < 16 {
+            return;
+        }
+        *guard = (cw, ch);
+        drop(guard);
+        self.send(Cmd::SetRenderSize(cw, ch));
     }
 
     pub fn stop(&self) {
@@ -477,7 +491,7 @@ fn run_mpv_loop(
         let _ = lib.set_option(ctx, "keep-open", "yes");
         let _ = lib.set_option(ctx, "volume-max", "400");
         let _ = lib.set_option(ctx, "video-sync", "audio");
-        let _ = lib.set_option(ctx, "sw-fast", "yes");
+        let _ = lib.set_option(ctx, "sws-scaler", "bicubic");
         let _ = lib.set_option(ctx, "osd-level", "0");
         let _ = lib.set_option(ctx, "cache", "yes");
         let _ = lib.set_option(ctx, "cache-pause-initial", "no");
@@ -535,8 +549,11 @@ fn run_mpv_loop(
         audio_chain.apply_volume(&lib, ctx, 100.0);
 
         let sw_format = CString::new("bgr0").unwrap();
-        let mut target_w: u32 = 1280;
-        let mut target_h: u32 = 720;
+        let mut stage_w: u32 = 2560;
+        let mut stage_h: u32 = 1440;
+        let mut source_w: u32 = 1920;
+        let mut source_h: u32 = 1080;
+        let mut pending_seek_sec: Option<f64> = None;
         let mut last_poll = Instant::now();
         let mut phase: f32 = 0.0;
         let mut hdr_filter_active = false;
@@ -572,8 +589,10 @@ fn run_mpv_loop(
                             if audio_only_mode { "no" } else { "auto" },
                         );
                         if start_sec > 0.5 {
+                            pending_seek_sec = Some(start_sec);
                             let _ = lib.set_property_str(ctx, "start", &format!("+{start_sec:.2}"));
                         } else {
+                            pending_seek_sec = None;
                             let _ = lib.set_property_str(ctx, "start", "none");
                         }
                         let _ = lib.command(ctx, &["loadfile", &uri, "replace"]);
@@ -679,10 +698,11 @@ fn run_mpv_loop(
                         let _ = lib.command(ctx, &["screenshot-to-file", &path, "video"]);
                     }
                     Cmd::SetRenderSize(w, h) => {
-                        target_w = (w / 16).max(20) * 16;
-                        target_h = (h / 2).max(90) * 2;
+                        stage_w = ((w.clamp(320, 3840) + 7) / 8) * 8;
+                        stage_h = ((h.clamp(180, 2160) + 1) / 2) * 2;
                     }
                     Cmd::Stop => {
+                        pending_seek_sec = None;
                         let _ = lib.command(ctx, &["stop"]);
                         if !is_gpu_hwnd {
                             let _ = set_hdr_tonemap_filter(&lib, ctx, false, &hdr_curve);
@@ -711,6 +731,13 @@ fn run_mpv_loop(
                     }
                     MPV_EVENT_FILE_LOADED => {
                         let _ = lib.set_property_str(ctx, "start", "none");
+                        if let Some(seek_to) = pending_seek_sec.take() {
+                            let cur_pos = lib.get_property_f64(ctx, "time-pos").unwrap_or(0.0);
+                            if (cur_pos - seek_to).abs() > 1.5 {
+                                let pos_s = format!("{seek_to:.3}");
+                                let _ = lib.command(ctx, &["seek", &pos_s, "absolute"]);
+                            }
+                        }
                         let gamma = lib
                             .get_property_str(ctx, "video-params/gamma")
                             .unwrap_or_default()
@@ -775,11 +802,21 @@ fn run_mpv_loop(
                                 hw.to_uppercase()
                             };
                         }
-                        if let Some(w) = lib.get_property_i64(ctx, "width") {
+                        if let Some(w) = lib
+                            .get_property_i64(ctx, "video-params/w")
+                            .or_else(|| lib.get_property_i64(ctx, "width"))
+                            .filter(|&w| w > 0)
+                        {
                             s.video_width = w;
+                            source_w = (w as u32).clamp(160, 7680);
                         }
-                        if let Some(h) = lib.get_property_i64(ctx, "height") {
+                        if let Some(h) = lib
+                            .get_property_i64(ctx, "video-params/h")
+                            .or_else(|| lib.get_property_i64(ctx, "height"))
+                            .filter(|&h| h > 0)
+                        {
                             s.video_height = h;
+                            source_h = (h as u32).clamp(90, 4320);
                         }
                     }
                     _ => {}
@@ -794,8 +831,7 @@ fn run_mpv_loop(
             {
                 let flags = (lib.mpv_render_context_update)(render_ctx);
                 if (flags & MPV_RENDER_UPDATE_FRAME) != 0 {
-                    let w = target_w;
-                    let h = target_h;
+                    let (w, h) = compute_native_sw_size(source_w, source_h, stage_w, stage_h);
                     let stride = (w as usize) * 4;
                     let mut buf = vec![0u8; stride * (h as usize)];
                     let mut size: [c_int; 2] = [w as c_int, h as c_int];
@@ -866,6 +902,29 @@ fn run_mpv_loop(
                     if let Some(br) = lib.get_property_f64(ctx, "video-bitrate") {
                         s.bitrate_kbps = br / 1000.0;
                     }
+                    if let Some(w) = lib
+                        .get_property_i64(ctx, "video-params/w")
+                        .or_else(|| lib.get_property_i64(ctx, "width"))
+                        .filter(|&w| w > 0)
+                    {
+                        s.video_width = w;
+                        source_w = (w as u32).clamp(160, 7680);
+                    }
+                    if let Some(h) = lib
+                        .get_property_i64(ctx, "video-params/h")
+                        .or_else(|| lib.get_property_i64(ctx, "height"))
+                        .filter(|&h| h > 0)
+                    {
+                        s.video_height = h;
+                        source_h = (h as u32).clamp(90, 4320);
+                    }
+                    if let Some(hw) = lib.get_property_str(ctx, "hwdec-current") {
+                        s.hwdec_current = if hw.is_empty() || hw == "no" {
+                            "SW".into()
+                        } else {
+                            hw.to_uppercase()
+                        };
+                    }
                 }
                 let gain_scale = ((s.volume_pct as f32) / 150.0).clamp(0.15, 1.35);
                 let active = if s.playing { 1.0f32 } else { 0.12f32 };
@@ -887,6 +946,21 @@ fn run_mpv_loop(
         drop(wake_flag);
         (lib.mpv_terminate_destroy)(ctx);
     }
+}
+
+/// Computes exact aspect-preserving SW render buffer size capped at `min(source, stage, 3840x2160)`:
+/// - Never downscales 1080P/2K/4K to 720p when stage has HiDPI pixels!
+/// - Never wastes CPU upscaling a 480P/1080P video above its decoded resolution (GPU scales 1:1 -> display)!
+/// - Eliminates letterbox black-bar rasterization inside the BGRA transfer buffer.
+fn compute_native_sw_size(src_w: u32, src_h: u32, stage_w: u32, stage_h: u32) -> (u32, u32) {
+    let sw = src_w.max(320) as f64;
+    let sh = src_h.max(180) as f64;
+    let max_w = stage_w.clamp(320, 3840) as f64;
+    let max_h = stage_h.clamp(180, 2160) as f64;
+    let scale = (max_w / sw).min(max_h / sh).min(1.0);
+    let rw = (((sw * scale).round() as u32).max(160) + 3) / 4 * 4;
+    let rh = (((sh * scale).round() as u32).max(90) + 1) / 2 * 2;
+    (rw.min(3840), rh.min(2160))
 }
 
 unsafe fn set_hdr_tonemap_filter(
@@ -918,4 +992,21 @@ unsafe fn set_hdr_tonemap_filter(
         return "HDR→SDR";
     }
     "SDR"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_compute_native_sw_size_preserves_1080p_and_4k() {
+        // 1080P video on a 2K HiDPI stage -> exact 1:1 1920x1080 (never downscaled to 720p, never wasted upscaling!)
+        assert_eq!(compute_native_sw_size(1920, 1080, 2560, 1440), (1920, 1080));
+        // 4K video on a 4K UHD stage -> full 3840x2160 native pixels!
+        assert_eq!(compute_native_sw_size(3840, 2160, 3840, 2160), (3840, 2160));
+        // 4K video on a 2K stage -> crisp 2560x1440 matching physical stage pixels!
+        assert_eq!(compute_native_sw_size(3840, 2160, 2560, 1440), (2560, 1440));
+        // 480P video on a 2K stage -> stays native 852x480 so switching 480P <-> 1080P <-> 4K shows real resolution difference!
+        assert_eq!(compute_native_sw_size(852, 480, 2560, 1440), (852, 480));
+    }
 }

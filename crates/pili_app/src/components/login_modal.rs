@@ -2,6 +2,7 @@ use gpui::prelude::FluentBuilder;
 use gpui::*;
 use pili_bili::{QrPollState, QrSession};
 
+use crate::components::icons::{miuix_icon, MiuixIcon};
 use crate::state::PiliApp;
 
 /// Miuix Frosted-Glass Bilibili Web QR Login & Account Profile Modal.
@@ -84,16 +85,15 @@ pub fn render_login_modal(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl Into
                                 .h(px(28.0))
                                 .rounded(px(9.0))
                                 .hover(|s| s.bg(t.bg_card_hover))
+                                .active(|s| s.bg(t.bg_elevated))
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .text_size(px(14.0))
-                                .text_color(t.text_secondary)
                                 .cursor_pointer()
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.close_login_modal(cx);
                                 }))
-                                .child("×"),
+                                .child(miuix_icon(MiuixIcon::Close, 14.0, t.text_secondary)),
                         ),
                 )
                 .child(div().w_full().h(px(1.0)).bg(t.border_subtle))
@@ -233,9 +233,10 @@ pub fn render_login_modal(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl Into
                         QrPollState::WaitingScan => {
                             ("请打开手机「哔哩哔哩」App 扫一扫登录".to_string(), t.text_secondary)
                         }
-                        QrPollState::ScannedWaitConfirm => {
-                            ("✓ 已扫码，请在手机端点击「确认登录」".to_string(), t.accent_cyan)
-                        }
+                        QrPollState::ScannedWaitConfirm => (
+                            "已扫码，请在手机端点击「确认登录」".to_string(),
+                            t.accent_cyan,
+                        ),
                         QrPollState::Expired => {
                             ("二维码已过期，请点击下方刷新".to_string(), rgb(0xFB7185).into())
                         }
@@ -301,14 +302,16 @@ pub fn render_login_modal(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl Into
                             .child(
                                 div()
                                     .id("btn-refresh-qr")
-                                    .h(px(36.0))
+                                    .h(px(38.0))
                                     .px(px(18.0))
                                     .rounded(px(12.0))
                                     .bg(t.accent_blue)
-                                    .hover(|s| s.bg(rgb(0x3B8BFF)))
+                                    .hover(|s| s.opacity(0.92))
+                                    .active(|s| s.opacity(0.82))
                                     .flex()
                                     .items_center()
                                     .justify_center()
+                                    .gap(px(6.0))
                                     .text_size(px(12.5))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(rgb(0xFFFFFF))
@@ -316,7 +319,8 @@ pub fn render_login_modal(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl Into
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.refresh_qr_session(cx);
                                     }))
-                                    .child("↻ 刷新二维码"),
+                                    .child(miuix_icon(MiuixIcon::Refresh, 14.0, rgb(0xFFFFFF)))
+                                    .child("刷新二维码"),
                             ),
                     )
                 }),

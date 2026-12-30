@@ -6,6 +6,7 @@ use gpui::*;
 
 use self::inspector::render_inspector;
 use crate::components::audio_popover::render_audio_popover;
+use crate::components::icons::{miuix_icon, MiuixIcon};
 use crate::state::{format_time, PiliApp};
 
 /// Theater Video Player Cockpit (M4 Pro: Auto-Hide Controls, VideoShot Preview, SponsorBlock, WebMask, OSD & Mini-Player).
@@ -240,9 +241,18 @@ pub fn render_player_page(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl Into
                     let step = if dy > 0.0 { 5.0 } else { -5.0 };
                     let next = (this.mpv_snap.volume_pct + step).clamp(0.0, 400.0);
                     this.set_volume_pct(next, cx);
-                    this.show_osd(format!("🔊 音量 {:.0}%", next), Some((next / 400.0) as f32), cx);
+                    this.show_osd_icon(
+                        if next <= 0.5 {
+                            MiuixIcon::VolumeMute
+                        } else {
+                            MiuixIcon::VolumeHigh
+                        },
+                        format!("音量 {:.0}%", next),
+                        Some((next / 400.0) as f32),
+                        cx,
+                    );
                 }))
-                // Real libmpv video frame OR cover backdrop (+ optional zero-copy GPU child HWND sync)
+                // Real libmpv video frame OR cover backdrop (+ native HiDPI render-size sync & optional GPU HWND)
                 .child({
                     let gpu_hwnd_on = app.enable_gpu_hwnd
                         && !app.show_command_palette
@@ -253,23 +263,23 @@ pub fn render_player_page(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl Into
                         && app.ocr_result_text.is_none()
                         && app.active_bangumi_modal.is_none()
                         && app.lightbox_url.is_none();
+                    let mpv_stage = std::sync::Arc::clone(&app.mpv);
                     div()
                         .absolute()
                         .inset_0()
                         .child(canvas(
                             |_, _, _| {},
                             move |bounds, _, window, _| {
+                                let scale = window.scale_factor();
+                                let w: f32 = bounds.size.width.into();
+                                let h: f32 = bounds.size.height.into();
                                 if gpu_hwnd_on {
-                                    let scale = window.scale_factor();
                                     let x: f32 = bounds.origin.x.into();
                                     let y: f32 = bounds.origin.y.into();
-                                    let w: f32 = bounds.size.width.into();
-                                    let h: f32 = bounds.size.height.into();
-                                    // Reserve bottom 68px strip only when floating controls are visible
                                     let bottom_reserve = if is_vfull && ctrl_alpha <= 0.03 {
                                         0
                                     } else {
-                                        (68.0 * scale) as i32
+                                        (72.0 * scale) as i32
                                     };
                                     crate::win_native::sync_video_child_hwnd(
                                         true,
@@ -280,6 +290,11 @@ pub fn render_player_page(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl Into
                                     );
                                 } else {
                                     crate::win_native::sync_video_child_hwnd(false, 0, 0, 0, 0);
+                                    let pw = (w * scale).round() as u32;
+                                    let ph = (h * scale).round() as u32;
+                                    if pw >= 320 && ph >= 180 {
+                                        mpv_stage.set_render_size(pw, ph);
+                                    }
                                 }
                             },
                         ))
@@ -336,10 +351,14 @@ pub fn render_player_page(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl Into
                             .child(
                                 div()
                                     .id("stage-back-btn")
-                                    .px(px(7.0))
-                                    .py(px(2.0))
-                                    .rounded(px(7.0))
-                                    .hover(|s| s.bg(rgba(0xFFFFFF22)))
+                                    .h(px(26.0))
+                                    .px(px(8.0))
+                                    .rounded(px(8.0))
+                                    .hover(|s| s.bg(rgba(0xFFFFFF20)))
+                                    .active(|s| s.bg(rgba(0xFFFFFF30)))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(5.0))
                                     .text_size(px(12.0))
                                     .text_color(rgb(0xFFFFFF))
                                     .cursor_pointer()
@@ -352,12 +371,17 @@ pub fn render_player_page(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl Into
                                             this.go_back(cx);
                                         }
                                     }))
-                                    .child(if is_vfull {
-                                        "⤢ 退出全屏"
-                                    } else if app.mini_player_mode {
-                                        "⤢ 还原"
-                                    } else {
-                                        "←"
+                                    .child(miuix_icon(
+                                        if is_vfull || app.mini_player_mode {
+                                            MiuixIcon::ExitFullscreen
+                                        } else {
+                                            MiuixIcon::ArrowLeft
+                                        },
+                                        13.5,
+                                        rgb(0xFFFFFF),
+                                    ))
+                                    .when(is_vfull || app.mini_player_mode, |b| {
+                                        b.child(if is_vfull { "退出全屏" } else { "还原" })
                                     }),
                             )
                             .child(
@@ -372,7 +396,7 @@ pub fn render_player_page(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl Into
                                     .child(if app.player_loading {
                                         app.player_status.clone()
                                     } else if !app.mpv_snap.has_media {
-                                        "▶ 点击左上打开本地视频，或按 Ctrl+K 搜索 B 站视频".into()
+                                        "点击顶栏打开本地视频，或按 Ctrl+K 搜索 B 站视频".into()
                                     } else {
                                         stage_title
                                     }),
@@ -416,15 +440,19 @@ pub fn render_player_page(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl Into
                             .justify_center()
                             .child(
                                 div()
+                                    .h(px(32.0))
                                     .px(px(14.0))
-                                    .py(px(6.0))
-                                    .rounded(px(14.0))
-                                    .bg(t.accent_blue.opacity(0.92))
+                                    .rounded(px(16.0))
+                                    .bg(t.accent_blue.opacity(0.94))
                                     .shadow_lg()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.0))
                                     .text_size(px(12.5))
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(rgb(0xFFFFFF))
-                                    .child("⚡ 2.5x 倍速快进中（松开 → 恢复）"),
+                                    .child(miuix_icon(MiuixIcon::Bolt, 14.0, rgb(0xFFFFFF)))
+                                    .child("2.5x 倍速快进中（松开右方向键恢复）"),
                             ),
                     )
                 })
@@ -442,10 +470,10 @@ pub fn render_player_page(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl Into
                                 div()
                                     .px(px(16.0))
                                     .py(px(9.0))
-                                    .rounded(px(15.0))
-                                    .bg(rgba(0x10141EE0))
+                                    .rounded(px(16.0))
+                                    .bg(rgba(0x16181DE8))
                                     .border_1()
-                                    .border_color(rgba(0xFFFFFF2A))
+                                    .border_color(rgba(0xFFFFFF26))
                                     .shadow_xl()
                                     .flex()
                                     .flex_col()
@@ -453,10 +481,16 @@ pub fn render_player_page(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl Into
                                     .gap(px(6.0))
                                     .child(
                                         div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(7.0))
                                             .font_family(t.font_mono)
                                             .text_size(px(13.0))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(rgb(0xFFFFFF))
+                                            .when_some(osd.icon, |row, ic| {
+                                                row.child(miuix_icon(ic, 15.0, t.accent_cyan))
+                                            })
                                             .child(osd.text),
                                     )
                                     .when_some(osd.progress, |p_el, ratio| {
@@ -486,12 +520,16 @@ pub fn render_player_page(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl Into
                             .absolute()
                             .right(px(22.0))
                             .bottom(px(124.0))
+                            .h(px(34.0))
                             .px(px(14.0))
-                            .py(px(8.0))
-                            .rounded(px(14.0))
+                            .rounded(px(12.0))
                             .bg(rgb(seg.color_hex()))
-                            .hover(|s| s.opacity(0.9))
+                            .hover(|s| s.opacity(0.92))
+                            .active(|s| s.opacity(0.82))
                             .shadow_lg()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
                             .cursor_pointer()
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -500,34 +538,35 @@ pub fn render_player_page(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl Into
                             .text_size(px(12.5))
                             .font_weight(FontWeight::BOLD)
                             .text_color(rgb(0xFFFFFF))
+                            .child(miuix_icon(MiuixIcon::SkipNext, 14.0, rgb(0xFFFFFF)))
                             .child(format!(
-                                "⏭ 跳过{} ({})",
+                                "跳过{} ({})",
                                 seg.category_cn(),
                                 format_time(seg.end_sec)
                             )),
                     )
                 })
-                // Floating Quality / Codec Selector Popover with Folme spring entrance
+                // Floating Quality / Codec Selector Popover with HyperOS Folme spring entrance
                 .when(app.show_quality_menu, |d| {
                     let qp = app.anims.quality_popover.value.clamp(0.0, 1.08);
-                    let bottom_px = 78.0 + qp * 16.0;
+                    let bottom_px = 84.0 + qp * 12.0;
                     d.child(
                         div()
                             .absolute()
-                            .right(px(220.0))
+                            .right(px(164.0))
                             .bottom(px(bottom_px))
                             .opacity(qp.clamp(0.0, 1.0))
                             .child(render_quality_popover(app, cx)),
                     )
                 })
-                // Floating Audio Workbench Popover with Folme spring entrance
+                // Floating Audio Workbench Popover with HyperOS Folme spring entrance
                 .when(app.show_audio_popover, |d| {
                     let ap = app.anims.audio_popover.value.clamp(0.0, 1.08);
-                    let bottom_px = 78.0 + ap * 16.0;
+                    let bottom_px = 84.0 + ap * 12.0;
                     d.child(
                         div()
                             .absolute()
-                            .right(px(46.0))
+                            .right(px(18.0))
                             .bottom(px(bottom_px))
                             .opacity(ap.clamp(0.0, 1.0))
                             .child(render_audio_popover(app, cx)),
@@ -620,13 +659,13 @@ pub fn render_player_page(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl Into
                                         ),
                                 )
                             })
-                            // Glowing cyan-blue Rust danmaku density curve flush above bar
+                            // Glowing cyan-blue Rust danmaku density curve cleanly inset above control bar
                             .child(
                                 div()
                                     .w_full()
-                                    .h(px(26.0))
-                                    .px(px(16.0))
-                                    .mb(px(-2.0))
+                                    .h(px(22.0))
+                                    .px(px(18.0))
+                                    .mb(px(3.0))
                                     .child(
                                         canvas(
                                             move |_, _, _| {},
@@ -634,8 +673,8 @@ pub fn render_player_page(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl Into
                                                 paint_density_curve(
                                                     bounds,
                                                     &curve_data,
-                                                    cyan_stroke,
-                                                    cyan_fill,
+                                                    cyan_stroke.opacity(0.75),
+                                                    cyan_fill.opacity(0.16),
                                                     window,
                                                 );
                                             },
@@ -643,27 +682,30 @@ pub fn render_player_page(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl Into
                                         .size_full(),
                                     ),
                             )
-                            // Floating frosted glass pill control bar
-                            .child(
+                            // Unified HyperOS 2 Miuix Floating Control Bar (`GlassFloatingToolbar` + `BottomControlBar.kt`)
+                            .child({
+                                let seek_active = app.seek_hover_ratio.is_some();
+                                let has_multi_ep = app.episodes.len() > 1;
                                 div()
                                     .w_full()
-                                    .px(px(16.0))
+                                    .px(px(14.0))
                                     .py(px(10.0))
-                                    .rounded(px(16.0))
-                                    .bg(rgba(0x141414E0))
+                                    .rounded(px(18.0))
+                                    .bg(rgba(0x16171AE8))
                                     .border_1()
-                                    .border_color(rgba(0xFFFFFF22))
-                                    .shadow_lg()
+                                    .border_color(rgba(0xFFFFFF1F))
+                                    .shadow_xl()
                                     .flex()
                                     .flex_col()
-                                    .gap(px(8.0))
-                                    // Interactive Progress Bar with exact layout bounds + SponsorBlock + Hover Preview
+                                    .gap(px(7.0))
+                                    // Interactive Click + Drag Scrubbable Progress Bar + Expanding Miuix Thumb
                                     .child(
                                         div()
                                             .id("player-seek-bar")
                                             .relative()
                                             .w_full()
                                             .h(px(16.0))
+                                            .px(px(2.0))
                                             .flex()
                                             .items_center()
                                             .cursor_pointer()
@@ -696,6 +738,10 @@ pub fn render_player_page(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl Into
                                                     let ratio = ((x - bar_x) / bar_w.max(1.0))
                                                         .clamp(0.0, 1.0);
                                                     this.update_seek_hover(Some(ratio), cx);
+                                                    if ev.pressed_button == Some(MouseButton::Left)
+                                                    {
+                                                        this.seek_ratio(ratio as f64, cx);
+                                                    }
                                                 },
                                             ))
                                             .on_mouse_down(
@@ -716,11 +762,10 @@ pub fn render_player_page(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl Into
                                                 div()
                                                     .relative()
                                                     .w_full()
-                                                    .h(px(5.5))
+                                                    .h(px(if seek_active { 6.0 } else { 4.0 }))
                                                     .rounded(px(3.0))
-                                                    .bg(rgba(0xFFFFFF26))
+                                                    .bg(rgba(0xFFFFFF24))
                                                     .overflow_hidden()
-                                                    // Played gradient fill
                                                     .child(
                                                         div()
                                                             .w(relative(progress))
@@ -738,7 +783,6 @@ pub fn render_player_page(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl Into
                                                                 ),
                                                             )),
                                                     )
-                                                    // BiliSponsorBlock colored markers
                                                     .children(sponsor_bars.into_iter().map(
                                                         |(left_r, width_r, hex)| {
                                                             div()
@@ -750,78 +794,72 @@ pub fn render_player_page(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl Into
                                                                 .bg(rgb(hex))
                                                         },
                                                     )),
+                                            )
+                                            // Crisp Miuix progress thumb dot (expands smoothly on hover/drag)
+                                            .child(
+                                                div()
+                                                    .absolute()
+                                                    .left(relative(progress.clamp(0.005, 0.992)))
+                                                    .ml(px(if seek_active { -6.0 } else { -4.0 }))
+                                                    .w(px(if seek_active { 12.0 } else { 8.0 }))
+                                                    .h(px(if seek_active { 12.0 } else { 8.0 }))
+                                                    .rounded_full()
+                                                    .bg(rgb(0xFFFFFF))
+                                                    .border_2()
+                                                    .border_color(t.accent_blue)
+                                                    .shadow_sm(),
                                             ),
                                     )
-                                    // Bottom control buttons row
+                                    // Bottom control row — EVERY control strictly 32px height & 10px Miuix corner radius!
                                     .child(
                                         div()
                                             .w_full()
+                                            .h(px(32.0))
                                             .flex()
                                             .items_center()
                                             .justify_between()
-                                            // Left controls: play/pause, next ep, timestamp
+                                            // Left controls: Play/Pause, Next Episode, Monospace Timestamp
                                             .child(
                                                 div()
                                                     .flex()
                                                     .items_center()
-                                                    .gap(px(10.0))
-                                                    .child(
-                                                        div()
-                                                            .id("btn-play-pause")
-                                                            .w(px(30.0))
-                                                            .h(px(30.0))
-                                                            .rounded(px(9.0))
-                                                            .hover(|s| s.bg(rgba(0xFFFFFF18)))
-                                                            .flex()
-                                                            .items_center()
-                                                            .justify_center()
-                                                            .text_size(px(14.0))
-                                                            .text_color(rgb(0xFFFFFF))
-                                                            .cursor_pointer()
-                                                            .on_click(cx.listener(
-                                                                |this, _, _, cx| {
-                                                                    this.toggle_play_pause(cx);
-                                                                },
-                                                            ))
-                                                            .child(if playing {
-                                                                "❚❚"
-                                                            } else {
-                                                                "▶"
+                                                    .gap(px(6.0))
+                                                    .child(stage_icon_btn(
+                                                        "btn-play-pause",
+                                                        if playing {
+                                                            MiuixIcon::Pause
+                                                        } else {
+                                                            MiuixIcon::Play
+                                                        },
+                                                        false,
+                                                        t.accent_blue,
+                                                        cx.listener(|this, _, _, cx| {
+                                                            this.toggle_play_pause(cx);
+                                                        }),
+                                                    ))
+                                                    .when(has_multi_ep, |row| {
+                                                        row.child(stage_icon_btn(
+                                                            "btn-next-ep",
+                                                            MiuixIcon::SkipNext,
+                                                            false,
+                                                            t.accent_blue,
+                                                            cx.listener(|this, _, _, cx| {
+                                                                if !this.episodes.is_empty() {
+                                                                    let next = (this
+                                                                        .current_episode
+                                                                        + 1)
+                                                                        % this.episodes.len();
+                                                                    this.switch_episode(next, cx);
+                                                                }
                                                             }),
-                                                    )
+                                                        ))
+                                                    })
                                                     .child(
                                                         div()
-                                                            .id("btn-next-ep")
-                                                            .w(px(28.0))
-                                                            .h(px(28.0))
-                                                            .rounded(px(8.0))
-                                                            .hover(|s| s.bg(rgba(0xFFFFFF18)))
-                                                            .flex()
-                                                            .items_center()
-                                                            .justify_center()
-                                                            .text_size(px(13.0))
-                                                            .text_color(rgba(0xFFFFFFCC))
-                                                            .cursor_pointer()
-                                                            .on_click(cx.listener(
-                                                                |this, _, _, cx| {
-                                                                    if !this.episodes.is_empty() {
-                                                                        let next = (this
-                                                                            .current_episode
-                                                                            + 1)
-                                                                            % this.episodes.len();
-                                                                        this.switch_episode(
-                                                                            next, cx,
-                                                                        );
-                                                                    }
-                                                                },
-                                                            ))
-                                                            .child("⏭"),
-                                                    )
-                                                    .child(
-                                                        div()
+                                                            .px(px(6.0))
                                                             .font_family(t.font_mono)
                                                             .text_size(px(12.0))
-                                                            .text_color(rgba(0xFFFFFFDD))
+                                                            .text_color(rgba(0xFFFFFFDE))
                                                             .child(format!(
                                                                 "{} / {}",
                                                                 format_time(pos_sec),
@@ -829,241 +867,126 @@ pub fn render_player_page(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl Into
                                                             )),
                                                     ),
                                             )
-                                            // Right controls: Quality, Speed, Audio, Danmaku, Mini-Player, Theater, Fullscreen
+                                            // Right controls: Quality, Speed, Volume/EQ, Danmaku, OCR, Listen, PiP, Theater, Fullscreen
                                             .child(
                                                 div()
                                                     .flex()
                                                     .items_center()
-                                                    .gap(px(7.0))
-                                                    .child(
-                                                        div()
-                                                            .id("btn-quality")
-                                                            .px(px(10.0))
-                                                            .py(px(4.0))
-                                                            .rounded(px(8.0))
-                                                            .bg(if app.show_quality_menu {
-                                                                t.accent_blue
-                                                            } else {
-                                                                rgba(0xFFFFFF16).into()
-                                                            })
-                                                            .hover(|s| s.bg(t.accent_blue))
-                                                            .font_family(t.font_mono)
-                                                            .text_size(px(11.0))
-                                                            .text_color(rgb(0xFFFFFF))
-                                                            .cursor_pointer()
-                                                            .on_click(cx.listener(
-                                                                |this, _, _, cx| {
-                                                                    this.toggle_quality_menu(cx);
-                                                                },
-                                                            ))
-                                                            .child(active_quality),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .id("btn-speed")
-                                                            .px(px(9.0))
-                                                            .py(px(4.0))
-                                                            .rounded(px(8.0))
-                                                            .bg(rgba(0xFFFFFF16))
-                                                            .hover(|s| s.bg(rgba(0xFFFFFF28)))
-                                                            .font_family(t.font_mono)
-                                                            .text_size(px(11.0))
-                                                            .text_color(rgb(0xFFFFFF))
-                                                            .cursor_pointer()
-                                                            .on_click(cx.listener(
-                                                                |this, _, _, cx| {
-                                                                    this.cycle_speed(cx);
-                                                                },
-                                                            ))
-                                                            .child(format!(
-                                                                "{:.2}x",
-                                                                app.mpv_snap.speed
-                                                            )),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .id("btn-audio-workbench")
-                                                            .px(px(10.0))
-                                                            .py(px(4.0))
-                                                            .rounded(px(9.0))
-                                                            .bg(if app.show_audio_popover {
-                                                                t.accent_blue
-                                                            } else {
-                                                                rgba(0xFFFFFF18).into()
-                                                            })
-                                                            .hover(|s| s.bg(t.accent_blue))
-                                                            .flex()
-                                                            .items_center()
-                                                            .gap(px(4.0))
-                                                            .font_family(t.font_mono)
-                                                            .text_size(px(11.5))
-                                                            .text_color(rgb(0xFFFFFF))
-                                                            .cursor_pointer()
-                                                            .on_click(cx.listener(
-                                                                |this, _, _, cx| {
-                                                                    this.toggle_audio_popover(cx);
-                                                                },
-                                                            ))
-                                                            .child(format!(
-                                                                "{} {:.0}%",
-                                                                if app.mpv_snap.muted {
-                                                                    "🔇"
-                                                                } else {
-                                                                    "🔊"
-                                                                },
-                                                                app.mpv_snap.volume_pct
-                                                            )),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .id("btn-danmaku-toggle")
-                                                            .px(px(9.0))
-                                                            .py(px(4.0))
-                                                            .rounded(px(8.0))
-                                                            .bg(if app.show_danmaku {
-                                                                t.accent_blue
-                                                            } else {
-                                                                rgba(0xFFFFFF16).into()
-                                                            })
-                                                            .text_size(px(11.5))
-                                                            .font_weight(FontWeight::MEDIUM)
-                                                            .text_color(rgb(0xFFFFFF))
-                                                            .cursor_pointer()
-                                                            .on_click(cx.listener(
-                                                                |this, _, _, cx| {
-                                                                    this.show_danmaku =
-                                                                        !this.show_danmaku;
-                                                                    cx.notify();
-                                                                },
-                                                            ))
-                                                            .child("弹"),
-                                                    )
-                                                    // M5-D WinRT OCR button
+                                                    .gap(px(6.0))
+                                                    .child(stage_pill_btn(
+                                                        "btn-quality",
+                                                        None,
+                                                        active_quality,
+                                                        app.show_quality_menu,
+                                                        t.accent_blue,
+                                                        t.font_mono,
+                                                        cx.listener(|this, _, _, cx| {
+                                                            this.toggle_quality_menu(cx);
+                                                        }),
+                                                    ))
+                                                    .child(stage_pill_btn(
+                                                        "btn-speed",
+                                                        None,
+                                                        if (app.mpv_snap.speed - 1.0).abs() < 0.01 {
+                                                            "1.0x".to_string()
+                                                        } else {
+                                                            format!("{:.2}x", app.mpv_snap.speed)
+                                                        },
+                                                        (app.mpv_snap.speed - 1.0).abs() > 0.02,
+                                                        t.accent_blue,
+                                                        t.font_mono,
+                                                        cx.listener(|this, _, _, cx| {
+                                                            this.cycle_speed(cx);
+                                                        }),
+                                                    ))
+                                                    .child(stage_pill_btn(
+                                                        "btn-audio-workbench",
+                                                        Some(if app.mpv_snap.muted {
+                                                            MiuixIcon::VolumeMute
+                                                        } else {
+                                                            MiuixIcon::VolumeHigh
+                                                        }),
+                                                        format!("{:.0}%", app.mpv_snap.volume_pct),
+                                                        app.show_audio_popover,
+                                                        t.accent_blue,
+                                                        t.font_mono,
+                                                        cx.listener(|this, _, _, cx| {
+                                                            this.toggle_audio_popover(cx);
+                                                        }),
+                                                    ))
+                                                    .child(div().w(px(1.0)).h(px(16.0)).mx(px(2.0)).bg(rgba(0xFFFFFF1C)))
+                                                    .child(stage_icon_btn(
+                                                        "btn-danmaku-toggle",
+                                                        if app.show_danmaku {
+                                                            MiuixIcon::DanmakuOn
+                                                        } else {
+                                                            MiuixIcon::DanmakuOff
+                                                        },
+                                                        app.show_danmaku,
+                                                        t.accent_blue,
+                                                        cx.listener(|this, _, _, cx| {
+                                                            this.show_danmaku = !this.show_danmaku;
+                                                            cx.notify();
+                                                        }),
+                                                    ))
                                                     .when(!app.mini_player_mode, |el| {
-                                                        el.child(
-                                                            div()
-                                                                .id("btn-ocr-frame")
-                                                                .px(px(7.0))
-                                                                .h(px(26.0))
-                                                                .rounded(px(7.0))
-                                                                .hover(|s| s.bg(rgba(0xFFFFFF1C)))
-                                                                .flex()
-                                                                .items_center()
-                                                                .justify_center()
-                                                                .font_family(t.font_mono)
-                                                                .text_size(px(10.5))
-                                                                .text_color(rgb(0xFFFFFF))
-                                                                .cursor_pointer()
-                                                                .on_click(cx.listener(|this, _, _, cx| {
-                                                                    this.run_pause_frame_ocr(cx);
-                                                                }))
-                                                                .child("OCR"),
-                                                        )
-                                                        .child(
-                                                            div()
-                                                                .id("btn-to-listen")
-                                                                .w(px(28.0))
-                                                                .h(px(28.0))
-                                                                .rounded(px(8.0))
-                                                                .hover(|s| s.bg(rgba(0xFFFFFF1C)))
-                                                                .flex()
-                                                                .items_center()
-                                                                .justify_center()
-                                                                .text_size(px(13.0))
-                                                                .text_color(rgb(0xFFFFFF))
-                                                                .cursor_pointer()
-                                                                .on_click(cx.listener(|this, _, _, cx| {
-                                                                    this.enter_listen_mode(cx);
-                                                                }))
-                                                                .child("♫"),
-                                                        )
+                                                        el.child(stage_icon_btn(
+                                                            "btn-ocr-frame",
+                                                            MiuixIcon::Ocr,
+                                                            false,
+                                                            t.accent_blue,
+                                                            cx.listener(|this, _, _, cx| {
+                                                                this.run_pause_frame_ocr(cx);
+                                                            }),
+                                                        ))
+                                                        .child(stage_icon_btn(
+                                                            "btn-to-listen",
+                                                            MiuixIcon::Headphones,
+                                                            false,
+                                                            t.accent_blue,
+                                                            cx.listener(|this, _, _, cx| {
+                                                                this.enter_listen_mode(cx);
+                                                            }),
+                                                        ))
                                                     })
-                                                    // Mini-player / PiP mode toggle
-                                                    .child(
-                                                        div()
-                                                            .id("btn-mini-player")
-                                                            .w(px(28.0))
-                                                            .h(px(28.0))
-                                                            .rounded(px(8.0))
-                                                            .bg(if app.mini_player_mode {
-                                                                t.accent_blue
-                                                            } else {
-                                                                Hsla::transparent_black()
-                                                            })
-                                                            .hover(|s| s.bg(rgba(0xFFFFFF1C)))
-                                                            .flex()
-                                                            .items_center()
-                                                            .justify_center()
-                                                            .text_size(px(13.0))
-                                                            .text_color(rgb(0xFFFFFF))
-                                                            .cursor_pointer()
-                                                            .on_click(cx.listener(
-                                                                |this, _, _, cx| {
-                                                                    this.toggle_mini_player(cx);
-                                                                },
-                                                            ))
-                                                            .child("⧉"),
-                                                    )
-                                                    // Theater toggle
-                                                    .when(!app.mini_player_mode, |el| {
-                                                        el.child(
-                                                            div()
-                                                                .id("btn-theater")
-                                                                .w(px(28.0))
-                                                                .h(px(28.0))
-                                                                .rounded(px(8.0))
-                                                                .hover(|s| s.bg(rgba(0xFFFFFF1C)))
-                                                                .flex()
-                                                                .items_center()
-                                                                .justify_center()
-                                                                .text_size(px(13.0))
-                                                                .text_color(rgb(0xFFFFFF))
-                                                                .cursor_pointer()
-                                                                .on_click(cx.listener(
-                                                                    |this, _, _, cx| {
-                                                                        this.toggle_theater_mode(
-                                                                            cx,
-                                                                        );
-                                                                    },
-                                                                ))
-                                                                .child(if app.theater_mode {
-                                                                    "◧"
-                                                                } else {
-                                                                    "▭"
-                                                                }),
-                                                        )
+                                                    .child(stage_icon_btn(
+                                                        "btn-mini-player",
+                                                        MiuixIcon::Pip,
+                                                        app.mini_player_mode,
+                                                        t.accent_blue,
+                                                        cx.listener(|this, _, _, cx| {
+                                                            this.toggle_mini_player(cx);
+                                                        }),
+                                                    ))
+                                                    .when(!app.mini_player_mode && !is_vfull, |el| {
+                                                        el.child(stage_icon_btn(
+                                                            "btn-theater",
+                                                            MiuixIcon::Theater,
+                                                            app.theater_mode,
+                                                            t.accent_blue,
+                                                            cx.listener(|this, _, _, cx| {
+                                                                this.toggle_theater_mode(cx);
+                                                            }),
+                                                        ))
                                                     })
-                                                    // True Video Fullscreen toggle
-                                                    .child(
-                                                        div()
-                                                            .id("btn-fullscreen")
-                                                            .w(px(28.0))
-                                                            .h(px(28.0))
-                                                            .rounded(px(8.0))
-                                                            .bg(if is_vfull {
-                                                                t.accent_blue
-                                                            } else {
-                                                                Hsla::transparent_black()
-                                                            })
-                                                            .hover(|s| s.bg(rgba(0xFFFFFF1C)))
-                                                            .flex()
-                                                            .items_center()
-                                                            .justify_center()
-                                                            .text_size(px(13.0))
-                                                            .text_color(rgb(0xFFFFFF))
-                                                            .cursor_pointer()
-                                                            .on_click(cx.listener(
-                                                                |this, _, window, cx| {
-                                                                    this.toggle_video_fullscreen(
-                                                                        window, cx,
-                                                                    );
-                                                                },
-                                                            ))
-                                                            .child(if is_vfull { "⤢" } else { "⛶" }),
-                                                    ),
+                                                    .child(stage_icon_btn(
+                                                        "btn-fullscreen",
+                                                        if is_vfull {
+                                                            MiuixIcon::ExitFullscreen
+                                                        } else {
+                                                            MiuixIcon::Fullscreen
+                                                        },
+                                                        is_vfull,
+                                                        t.accent_blue,
+                                                        cx.listener(|this, _, window, cx| {
+                                                            this.toggle_video_fullscreen(
+                                                                window, cx,
+                                                            );
+                                                        }),
+                                                    )),
                                             ),
-                                    ),
-                            ),
+                                    )
+                            }),
                     )
                 }),
         )
@@ -1083,104 +1006,341 @@ pub fn render_player_page(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl Into
         })
 }
 
+/// Standardized 32x32px HyperOS 2 Player Floating Toolbar Icon Action (`10px` corner radius).
+fn stage_icon_btn(
+    id: &'static str,
+    icon: MiuixIcon,
+    active: bool,
+    accent: Hsla,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let bg = if active {
+        accent.opacity(0.28)
+    } else {
+        Hsla::transparent_black()
+    };
+    let border = if active {
+        accent.opacity(0.55)
+    } else {
+        Hsla::transparent_black()
+    };
+    let ic_col: Hsla = if active {
+        rgb(0xFFFFFF).into()
+    } else {
+        rgba(0xFFFFFFE6).into()
+    };
+
+    div()
+        .id(id)
+        .w(px(32.0))
+        .h(px(32.0))
+        .rounded(px(10.0))
+        .bg(bg)
+        .when(active, |d| d.border_1().border_color(border))
+        .hover(move |s| {
+            s.bg(if active {
+                accent.opacity(0.40)
+            } else {
+                rgba(0xFFFFFF1C).into()
+            })
+        })
+        .active(|s| s.bg(rgba(0xFFFFFF2E)))
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .on_click(on_click)
+        .child(miuix_icon(icon, 16.0, ic_col))
+}
+
+/// Standardized 32px-tall HyperOS 2 Player Floating Toolbar Capsule Action (`10px` corner radius).
+fn stage_pill_btn(
+    id: &'static str,
+    icon: Option<MiuixIcon>,
+    label: impl Into<SharedString>,
+    active: bool,
+    accent: Hsla,
+    mono_font: &'static str,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let bg: Hsla = if active {
+        accent
+    } else {
+        rgba(0xFFFFFF14).into()
+    };
+    div()
+        .id(id)
+        .h(px(32.0))
+        .px(px(10.5))
+        .rounded(px(10.0))
+        .bg(bg)
+        .hover(move |s| {
+            s.bg(if active {
+                accent
+            } else {
+                rgba(0xFFFFFF24).into()
+            })
+        })
+        .active(|s| s.opacity(0.84))
+        .flex()
+        .items_center()
+        .gap(px(5.0))
+        .font_family(mono_font)
+        .text_size(px(11.5))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(rgb(0xFFFFFF))
+        .cursor_pointer()
+        .on_click(on_click)
+        .when_some(icon, |d, ic| d.child(miuix_icon(ic, 14.5, rgb(0xFFFFFF))))
+        .child(label.into())
+}
+
+/// Two-Section HyperOS 2 Miuix Quality Tier + Video Codec Popover:
+/// 1. Distinct Quality Tiers (`4K 超清` / `1080P 60帧` / `1080P 高清` / ...) with live bitrate & VIP/Login tag
+/// 2. Instant Codec Preference Switch (`HEVC` / `AV1` / `AVC`)
 fn render_quality_popover(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl IntoElement {
     let t = &app.theme;
-    let streams = app
+    let active_qn = app
         .play_data
         .as_ref()
-        .map(|p| p.videos.clone())
+        .and_then(|p| p.videos.get(app.selected_stream_idx))
+        .map(|s| s.id)
+        .unwrap_or(app.preferred_qn);
+    let active_codec = app
+        .play_data
+        .as_ref()
+        .and_then(|p| p.videos.get(app.selected_stream_idx))
+        .map(|s| s.codec.clone())
+        .unwrap_or_else(|| app.preferred_codec.clone());
+    let tiers = app
+        .play_data
+        .as_ref()
+        .map(|p| p.quality_tiers())
         .unwrap_or_default();
+    let logged_in = app.user.is_login;
 
     div()
         .id("quality-popover")
-        .w(px(240.0))
-        .p(px(10.0))
-        .rounded(px(18.0))
+        .w(px(268.0))
+        .p(px(12.0))
+        .rounded(px(20.0))
         .bg(if t.is_dark {
-            rgba(0x181C25F4)
+            rgba(0x1E2024F6)
         } else {
-            rgba(0xFFFFFFF5)
+            rgba(0xFFFFFFF8)
         })
         .border_1()
         .border_color(t.border_glass)
         .shadow_xl()
         .flex()
         .flex_col()
-        .gap(px(5.0))
+        .gap(px(8.0))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(
             div()
-                .px(px(8.0))
-                .py(px(4.0))
-                .text_size(px(11.5))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(t.text_muted)
-                .child("画质与编码切换（无缝续播）"),
-        )
-        .when(streams.is_empty(), |d| {
-            d.child(
-                div()
-                    .px(px(8.0))
-                    .py(px(8.0))
-                    .text_size(px(12.0))
-                    .text_color(t.text_secondary)
-                    .child("暂无可选 DASH 流"),
-            )
-        })
-        .children(streams.into_iter().enumerate().map(|(idx, s)| {
-            let active = idx == app.selected_stream_idx;
-            let mbps = (s.bandwidth as f64) / 1_000_000.0;
-            div()
-                .id(SharedString::from(format!("q-stream-{idx}")))
-                .h(px(34.0))
-                .px(px(10.0))
-                .rounded(px(10.0))
-                .bg(if active {
-                    t.accent_blue
-                } else {
-                    Hsla::transparent_black()
-                })
-                .hover(|st| {
-                    st.bg(if active {
-                        t.accent_blue
-                    } else {
-                        t.bg_card_hover
-                    })
-                })
+                .px(px(6.0))
                 .flex()
                 .items_center()
                 .justify_between()
-                .cursor_pointer()
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.switch_quality(idx, cx);
-                }))
                 .child(
                     div()
                         .text_size(px(12.0))
-                        .font_weight(if active {
-                            FontWeight::SEMIBOLD
-                        } else {
-                            FontWeight::NORMAL
-                        })
-                        .text_color(if active {
-                            rgb(0xFFFFFF).into()
-                        } else {
-                            t.text_primary
-                        })
-                        .child(s.label),
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(t.text_secondary)
+                        .child("清晰度切换（无缝续播）"),
                 )
                 .child(
                     div()
                         .font_family(t.font_mono)
                         .text_size(px(10.5))
-                        .text_color(if active {
-                            rgba(0xFFFFFFCC).into()
-                        } else {
-                            t.text_muted
-                        })
-                        .child(format!("{mbps:.1}M")),
-                )
-        }))
+                        .text_color(t.accent_cyan)
+                        .child(format!(
+                            "{}x{}",
+                            app.mpv_snap.video_width, app.mpv_snap.video_height
+                        )),
+                ),
+        )
+        .when(tiers.is_empty(), |d| {
+            d.child(
+                div()
+                    .px(px(8.0))
+                    .py(px(8.0))
+                    .text_size(px(12.0))
+                    .text_color(t.text_muted)
+                    .child("本地媒体原生分辨率直出"),
+            )
+        })
+        .when(!tiers.is_empty(), |d| {
+            d.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(3.0))
+                    .children(tiers.into_iter().map(|(qn, desc, unlocked, mbps)| {
+                        let active = unlocked && qn == active_qn;
+                        div()
+                            .id(SharedString::from(format!("q-tier-{qn}")))
+                            .h(px(34.0))
+                            .px(px(10.0))
+                            .rounded(px(10.0))
+                            .bg(if active {
+                                t.accent_blue
+                            } else {
+                                Hsla::transparent_black()
+                            })
+                            .hover(|st| {
+                                st.bg(if active {
+                                    t.accent_blue
+                                } else {
+                                    t.bg_card_hover
+                                })
+                            })
+                            .active(|s| s.opacity(0.84))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.switch_quality_tier(qn, cx);
+                            }))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .child(
+                                        div()
+                                            .text_size(px(12.5))
+                                            .font_weight(if active {
+                                                FontWeight::SEMIBOLD
+                                            } else {
+                                                FontWeight::NORMAL
+                                            })
+                                            .text_color(if active {
+                                                rgb(0xFFFFFF).into()
+                                            } else if unlocked {
+                                                t.text_primary
+                                            } else {
+                                                t.text_muted
+                                            })
+                                            .child(desc),
+                                    )
+                                    .when(!unlocked, |row| {
+                                        row.child(
+                                            div()
+                                                .px(px(5.0))
+                                                .py(px(1.0))
+                                                .rounded(px(5.0))
+                                                .bg(if !logged_in && qn <= 80 {
+                                                    t.accent_blue_soft
+                                                } else {
+                                                    t.accent_pink.opacity(0.20)
+                                                })
+                                                .text_size(px(9.5))
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(if !logged_in && qn <= 80 {
+                                                    t.accent_blue
+                                                } else {
+                                                    t.accent_pink
+                                                })
+                                                .child(if !logged_in {
+                                                    "登录解锁"
+                                                } else {
+                                                    "大会员"
+                                                }),
+                                        )
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .when(unlocked && mbps > 0.05, |r| {
+                                        r.child(
+                                            div()
+                                                .font_family(t.font_mono)
+                                                .text_size(px(10.5))
+                                                .text_color(if active {
+                                                    rgba(0xFFFFFFCC).into()
+                                                } else {
+                                                    t.text_muted
+                                                })
+                                                .child(format!("{mbps:.1}M")),
+                                        )
+                                    })
+                                    .when(active, |r| {
+                                        r.child(miuix_icon(MiuixIcon::Check, 13.0, rgb(0xFFFFFF)))
+                                    }),
+                            )
+                    })),
+            )
+            .child(div().w_full().h(px(1.0)).bg(t.border_subtle))
+            // Bottom Section: Segmented Codec Switcher (HEVC / AV1 / AVC)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(5.0))
+                    .child(
+                        div()
+                            .px(px(6.0))
+                            .text_size(px(11.0))
+                            .text_color(t.text_muted)
+                            .child("视频编码偏好"),
+                    )
+                    .child(
+                        div()
+                            .p(px(3.0))
+                            .rounded(px(11.0))
+                            .bg(t.bg_elevated)
+                            .flex()
+                            .items_center()
+                            .gap(px(3.0))
+                            .children(["HEVC", "AV1", "AVC"].into_iter().map(|codec| {
+                                let selected = active_codec.eq_ignore_ascii_case(codec);
+                                div()
+                                    .id(SharedString::from(format!("q-codec-{codec}")))
+                                    .flex_1()
+                                    .h(px(28.0))
+                                    .rounded(px(8.5))
+                                    .bg(if selected {
+                                        t.nav_active_bg
+                                    } else {
+                                        Hsla::transparent_black()
+                                    })
+                                    .hover(move |s| {
+                                        if selected {
+                                            s
+                                        } else {
+                                            s.bg(t.bg_card_hover.opacity(0.6))
+                                        }
+                                    })
+                                    .active(|s| s.opacity(0.84))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .font_family(t.font_mono)
+                                    .text_size(px(11.0))
+                                    .font_weight(if selected {
+                                        FontWeight::SEMIBOLD
+                                    } else {
+                                        FontWeight::NORMAL
+                                    })
+                                    .text_color(if selected {
+                                        t.nav_active_fg
+                                    } else {
+                                        t.text_secondary
+                                    })
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.switch_stream_codec(codec, cx);
+                                    }))
+                                    .child(codec)
+                            })),
+                    ),
+            )
+        })
 }
 
 /// Paints the glowing cyan-blue Rust danmaku high-energy density curve onto GPUI's GPU canvas.

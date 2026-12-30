@@ -1,7 +1,10 @@
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 
-use crate::components::miuix::{miuix_card, miuix_switch_animated};
+use crate::components::icons::{miuix_icon, MiuixIcon};
+use crate::components::miuix::{
+    miuix_button, miuix_card, miuix_chip, miuix_switch_animated, MiuixSize, MiuixTone,
+};
 use crate::state::{InputTarget, PiliApp, Route};
 use crate::theme::MiuixTheme;
 
@@ -110,13 +113,11 @@ pub fn render_playback_settings(app: &PiliApp, cx: &mut Context<PiliApp>) -> imp
                                                 .child(title),
                                         )
                                         .when(active, |d| {
-                                            d.child(
-                                                div()
-                                                    .text_size(px(13.0))
-                                                    .font_weight(FontWeight::BOLD)
-                                                    .text_color(t.accent_blue)
-                                                    .child("✓"),
-                                            )
+                                            d.child(miuix_icon(
+                                                MiuixIcon::Check,
+                                                14.0,
+                                                t.accent_blue,
+                                            ))
                                         }),
                                 )
                                 .child(
@@ -238,7 +239,7 @@ pub fn render_playback_settings(app: &PiliApp, cx: &mut Context<PiliApp>) -> imp
                 .gap(px(4.0))
                 .child(switch_row(
                     "sw-sponsorblock",
-                    "⏭",
+                    MiuixIcon::SkipNext,
                     "BiliSponsorBlock 空降助手（恰饭/片头/片尾标记）",
                     "接入社区空降数据库，在进度条上以彩色分段标出赞助与过场片段",
                     app.anims.switch_val("sw-sponsorblock", app.enable_sponsorblock),
@@ -254,7 +255,7 @@ pub fn render_playback_settings(app: &PiliApp, cx: &mut Context<PiliApp>) -> imp
                 .child(div().w_full().h(px(1.0)).bg(t.border_subtle))
                 .child(switch_row(
                     "sw-sb-auto",
-                    "⚡",
+                    MiuixIcon::Bolt,
                     "空降助手自动跳过片段",
                     "开启后自动跳过恰饭/推广段落；关闭则改为右下角弹出「点击空降跳过」按钮",
                     app.anims.switch_val("sw-sb-auto", app.sponsorblock_auto_skip),
@@ -270,7 +271,7 @@ pub fn render_playback_settings(app: &PiliApp, cx: &mut Context<PiliApp>) -> imp
                 .child(div().w_full().h(px(1.0)).bg(t.border_subtle))
                 .child(switch_row(
                     "sw-auto-resume",
-                    "↺",
+                    MiuixIcon::History,
                     "观看历史自动断点续播",
                     "从「片库 → 观看历史」打开视频时，自动跳转至上次退出的精确时间点",
                     app.anims.switch_val("sw-auto-resume", app.auto_resume_history),
@@ -301,7 +302,7 @@ pub fn render_playback_settings(app: &PiliApp, cx: &mut Context<PiliApp>) -> imp
                 )
                 .child(switch_row(
                     "sw-close-tray",
-                    "▤",
+                    MiuixIcon::Pip,
                     "关闭主窗口时最小化到系统托盘",
                     "隐藏到右下角托盘继续播放「听视频」，右键托盘菜单可恢复或彻底退出",
                     app.anims.switch_val("sw-close-tray", app.close_to_tray),
@@ -316,7 +317,7 @@ pub fn render_playback_settings(app: &PiliApp, cx: &mut Context<PiliApp>) -> imp
                 .child(div().w_full().h(px(1.0)).bg(t.border_subtle))
                 .child(switch_row(
                     "sw-smtc",
-                    "♪",
+                    MiuixIcon::Headphones,
                     "WinRT SMTC 系统媒体控制",
                     "同步标题/播放状态至 Windows 媒体浮层并响应键盘播放/暂停/上下首媒体键",
                     app.anims.switch_val("sw-smtc", app.enable_smtc),
@@ -331,7 +332,7 @@ pub fn render_playback_settings(app: &PiliApp, cx: &mut Context<PiliApp>) -> imp
                 .child(div().w_full().h(px(1.0)).bg(t.border_subtle))
                 .child(switch_row(
                     "sw-aero-snap",
-                    "⬚",
+                    MiuixIcon::Fullscreen,
                     "无边框窗口 8 向边缘缩放与任务栏安全最大化",
                     "通过 Win32 SetWindowSubclass 注入（重启窗口完全生效）",
                     app.anims.switch_val("sw-aero-snap", app.enable_aero_snap),
@@ -380,7 +381,7 @@ pub fn render_playback_settings(app: &PiliApp, cx: &mut Context<PiliApp>) -> imp
                 )
                 .child(switch_row(
                     "sw-gpu-hwnd",
-                    "⚡",
+                    MiuixIcon::Bolt,
                     "启用原生 Win32 子 HWND 零拷贝渲染（vo=gpu / d3d11）",
                     "开启后 4K 画面零拷贝直出并解锁 Anime4K GLSL 实时超分与 GPU libass 弹幕（打开弹窗时自动隐藏表面防遮挡）",
                     app.anims.switch_val("sw-gpu-hwnd", app.enable_gpu_hwnd),
@@ -433,7 +434,7 @@ pub fn render_playback_settings(app: &PiliApp, cx: &mut Context<PiliApp>) -> imp
                 .child(div().w_full().h(px(1.0)).bg(t.border_subtle))
                 .child(switch_row(
                     "sw-gpu-dm",
-                    "▤",
+                    MiuixIcon::DanmakuOn,
                     "GPU 模式下启用 libass 原生弹幕字幕合成",
                     "零撕裂 120fps 将弹幕渲染进 D3D11 视频表面",
                     app.anims.switch_val("sw-gpu-dm", app.enable_gpu_danmaku),
@@ -523,7 +524,7 @@ pub fn render_danmaku_settings_full(app: &PiliApp, cx: &mut Context<PiliApp>) ->
                 .gap(px(4.0))
                 .child(switch_row(
                     "sw-danmaku-mask",
-                    "🛡",
+                    MiuixIcon::Shield,
                     "Rust Pakku 重复弹幕智能合并",
                     "自动合并 20 秒内相似刷屏弹幕（例如「加油 ×18」），并锁定无重叠 60fps 轨道",
                     app.anims
@@ -534,7 +535,7 @@ pub fn render_danmaku_settings_full(app: &PiliApp, cx: &mut Context<PiliApp>) ->
                 .child(div().w_full().h(px(1.0)).bg(t.border_subtle))
                 .child(switch_row(
                     "sw-webmask",
-                    "🧑",
+                    MiuixIcon::User,
                     "Rust WebMask 人物轮廓智能防挡",
                     "由 pili_core::danmaku_mask 解析 B 站蒙版帧，弹幕经过人像主体区域时自动柔和淡化",
                     app.anims.switch_val("sw-webmask", app.enable_webmask),
@@ -689,7 +690,7 @@ pub fn render_danmaku_settings_full(app: &PiliApp, cx: &mut Context<PiliApp>) ->
                 .gap(px(4.0))
                 .child(switch_row(
                     "sw-dm-scroll",
-                    "→",
+                    MiuixIcon::DanmakuOn,
                     "显示滚动弹幕",
                     "关闭后隐藏常规从右向左滚动的弹幕",
                     app.anims.switch_val("sw-dm-scroll", p.show_scroll),
@@ -704,7 +705,7 @@ pub fn render_danmaku_settings_full(app: &PiliApp, cx: &mut Context<PiliApp>) ->
                 .child(div().w_full().h(px(1.0)).bg(t.border_subtle))
                 .child(switch_row(
                     "sw-dm-top",
-                    "⊤",
+                    MiuixIcon::ChevronUp,
                     "显示顶部固定弹幕",
                     "显示画面上方居中停留的弹幕",
                     app.anims.switch_val("sw-dm-top", p.show_top),
@@ -719,7 +720,7 @@ pub fn render_danmaku_settings_full(app: &PiliApp, cx: &mut Context<PiliApp>) ->
                 .child(div().w_full().h(px(1.0)).bg(t.border_subtle))
                 .child(switch_row(
                     "sw-dm-bottom",
-                    "⊥",
+                    MiuixIcon::ChevronDown,
                     "显示底部固定弹幕",
                     "关闭可彻底避免底部弹幕遮挡双语字幕",
                     app.anims.switch_val("sw-dm-bottom", p.show_bottom),
@@ -734,7 +735,7 @@ pub fn render_danmaku_settings_full(app: &PiliApp, cx: &mut Context<PiliApp>) ->
                 .child(div().w_full().h(px(1.0)).bg(t.border_subtle))
                 .child(switch_row(
                     "sw-dm-color",
-                    "🎨",
+                    MiuixIcon::Palette,
                     "允许彩色弹幕",
                     "关闭后所有弹幕强制转为纯净白色，视觉更清爽",
                     app.anims.switch_val("sw-dm-color", p.show_color),
@@ -856,7 +857,7 @@ pub fn render_danmaku_settings_full(app: &PiliApp, cx: &mut Context<PiliApp>) ->
                                         this.remove_danmaku_block_keyword(i, cx);
                                     }))
                                     .child(kw.clone())
-                                    .child(div().text_color(t.accent_pink).child("×"))
+                                    .child(miuix_icon(MiuixIcon::Close, 11.5, t.accent_pink))
                             })),
                     )
                 }),
@@ -954,7 +955,7 @@ pub fn render_danmaku_settings_full(app: &PiliApp, cx: &mut Context<PiliApp>) ->
                                         this.remove_blocked_tag(i, cx);
                                     }))
                                     .child(format!("#{tag}"))
-                                    .child(div().text_color(t.accent_pink).child("×"))
+                                    .child(miuix_icon(MiuixIcon::Close, 11.0, t.accent_pink))
                             })),
                     )
                 })
@@ -1085,75 +1086,49 @@ pub fn render_cache_settings(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl I
                                         .child(dir_str),
                                 ),
                         )
-                        .child(
-                            div()
-                                .id("btn-open-dl-dir")
-                                .h(px(34.0))
-                                .px(px(14.0))
-                                .rounded(px(10.0))
-                                .bg(t.accent_blue)
-                                .flex()
-                                .items_center()
-                                .text_size(px(12.0))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(rgb(0xFFFFFF))
-                                .cursor_pointer()
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    let _ = std::fs::create_dir_all(&dir_open);
-                                    let _ = std::process::Command::new("explorer")
-                                        .arg(&dir_open)
-                                        .spawn();
-                                    this.show_toast("已在资源管理器中打开导出目录", cx);
-                                }))
-                                .child("📂 打开文件夹"),
-                        ),
+                        .child(miuix_button(
+                            "btn-open-dl-dir",
+                            Some(MiuixIcon::Folder),
+                            "打开文件夹",
+                            MiuixSize::Md,
+                            MiuixTone::Primary,
+                            t,
+                            cx.listener(move |this, _, _, cx| {
+                                let _ = std::fs::create_dir_all(&dir_open);
+                                let _ = std::process::Command::new("explorer")
+                                    .arg(&dir_open)
+                                    .spawn();
+                                this.show_toast("已在资源管理器中打开导出目录", cx);
+                            }),
+                        )),
                 )
                 .child(
                     div()
                         .flex()
                         .items_center()
                         .gap(px(10.0))
-                        .child(
-                            div()
-                                .id("btn-clear-cache")
-                                .h(px(36.0))
-                                .px(px(16.0))
-                                .rounded(px(11.0))
-                                .bg(t.accent_pink.opacity(0.2))
-                                .border_1()
-                                .border_color(t.accent_pink)
-                                .hover(|s| s.bg(t.accent_pink).text_color(rgb(0xFFFFFF)))
-                                .flex()
-                                .items_center()
-                                .text_size(px(12.5))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(t.accent_pink)
-                                .cursor_pointer()
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.clear_image_and_temp_cache(cx);
-                                }))
-                                .child("🧹 一键清理图片与临时分片缓存"),
-                        )
-                        .child(
-                            div()
-                                .id("btn-goto-dl-center")
-                                .h(px(36.0))
-                                .px(px(16.0))
-                                .rounded(px(11.0))
-                                .bg(t.bg_elevated)
-                                .border_1()
-                                .border_color(t.border_subtle)
-                                .hover(|s| s.bg(t.bg_card_hover))
-                                .flex()
-                                .items_center()
-                                .text_size(px(12.5))
-                                .text_color(t.text_primary)
-                                .cursor_pointer()
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.navigate(Route::Download, cx);
-                                }))
-                                .child("查看下载与导出中心 →"),
-                        ),
+                        .child(miuix_button(
+                            "btn-clear-cache",
+                            Some(MiuixIcon::Trash),
+                            "一键清理图片与临时分片缓存",
+                            MiuixSize::Md,
+                            MiuixTone::Danger,
+                            t,
+                            cx.listener(|this, _, _, cx| {
+                                this.clear_image_and_temp_cache(cx);
+                            }),
+                        ))
+                        .child(miuix_button(
+                            "btn-goto-dl-center",
+                            Some(MiuixIcon::ChevronRight),
+                            "查看下载与导出中心",
+                            MiuixSize::Md,
+                            MiuixTone::Secondary,
+                            t,
+                            cx.listener(|this, _, _, cx| {
+                                this.navigate(Route::Download, cx);
+                            }),
+                        )),
                 ),
         )
         // M5-B Portable Storage Status + M5-C Local ZIP & WebDAV Backup
@@ -1207,84 +1182,50 @@ pub fn render_cache_settings(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl I
                         .flex_wrap()
                         .items_center()
                         .gap(px(10.0))
-                        .child(
-                            div()
-                                .id("btn-zip-export")
-                                .h(px(34.0))
-                                .px(px(14.0))
-                                .rounded(px(10.0))
-                                .bg(t.accent_blue)
-                                .flex()
-                                .items_center()
-                                .text_size(px(12.0))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(0xFFFFFF))
-                                .cursor_pointer()
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.export_local_zip_backup(cx);
-                                }))
-                                .child("导出 ZIP 备份"),
-                        )
-                        .child(
-                            div()
-                                .id("btn-zip-import")
-                                .h(px(34.0))
-                                .px(px(14.0))
-                                .rounded(px(10.0))
-                                .bg(t.bg_elevated)
-                                .border_1()
-                                .border_color(t.border_subtle)
-                                .hover(|s| s.bg(t.bg_card_hover))
-                                .flex()
-                                .items_center()
-                                .text_size(px(12.0))
-                                .text_color(t.text_primary)
-                                .cursor_pointer()
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.import_local_zip_backup(cx);
-                                }))
-                                .child("从 ZIP 恢复"),
-                        )
-                        .child(
-                            div()
-                                .id("btn-webdav-up")
-                                .h(px(34.0))
-                                .px(px(14.0))
-                                .rounded(px(10.0))
-                                .bg(t.bg_elevated)
-                                .border_1()
-                                .border_color(t.border_subtle)
-                                .hover(|s| s.bg(t.bg_card_hover))
-                                .flex()
-                                .items_center()
-                                .text_size(px(12.0))
-                                .text_color(t.text_secondary)
-                                .cursor_pointer()
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.run_webdav_upload(cx);
-                                }))
-                                .child("☁ 上传 WebDAV"),
-                        )
-                        .child(
-                            div()
-                                .id("btn-webdav-dl")
-                                .h(px(34.0))
-                                .px(px(14.0))
-                                .rounded(px(10.0))
-                                .bg(t.bg_elevated)
-                                .border_1()
-                                .border_color(t.border_subtle)
-                                .hover(|s| s.bg(t.bg_card_hover))
-                                .flex()
-                                .items_center()
-                                .text_size(px(12.0))
-                                .text_color(t.text_secondary)
-                                .cursor_pointer()
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.run_webdav_download(cx);
-                                }))
-                                .child("☁ 拉取 WebDAV"),
-                        ),
+                        .child(miuix_button(
+                            "btn-zip-export",
+                            Some(MiuixIcon::Download),
+                            "导出 ZIP 备份",
+                            MiuixSize::Md,
+                            MiuixTone::Primary,
+                            t,
+                            cx.listener(|this, _, _, cx| {
+                                this.export_local_zip_backup(cx);
+                            }),
+                        ))
+                        .child(miuix_button(
+                            "btn-zip-import",
+                            Some(MiuixIcon::Folder),
+                            "从 ZIP 恢复",
+                            MiuixSize::Md,
+                            MiuixTone::Secondary,
+                            t,
+                            cx.listener(|this, _, _, cx| {
+                                this.import_local_zip_backup(cx);
+                            }),
+                        ))
+                        .child(miuix_button(
+                            "btn-webdav-up",
+                            Some(MiuixIcon::CloudUpload),
+                            "上传 WebDAV",
+                            MiuixSize::Md,
+                            MiuixTone::Secondary,
+                            t,
+                            cx.listener(|this, _, _, cx| {
+                                this.run_webdav_upload(cx);
+                            }),
+                        ))
+                        .child(miuix_button(
+                            "btn-webdav-dl",
+                            Some(MiuixIcon::CloudDownload),
+                            "拉取 WebDAV",
+                            MiuixSize::Md,
+                            MiuixTone::Secondary,
+                            t,
+                            cx.listener(|this, _, _, cx| {
+                                this.run_webdav_download(cx);
+                            }),
+                        )),
                 ),
         )
 }
@@ -1367,29 +1308,21 @@ pub fn render_about_settings(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl I
                             )
                         }),
                 )
-                .child(
-                    div()
-                        .id("btn-check-update")
-                        .h(px(36.0))
-                        .px(px(15.0))
-                        .rounded(px(11.0))
-                        .bg(t.accent_blue)
-                        .hover(|s| s.opacity(0.9))
-                        .flex()
-                        .items_center()
-                        .text_size(px(12.5))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(0xFFFFFF))
-                        .cursor_pointer()
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.check_latest_version(cx);
-                        }))
-                        .child(if app.checking_version {
-                            "↻ 检查中..."
-                        } else {
-                            "☁ 检查 GitHub 更新"
-                        }),
-                ),
+                .child(miuix_button(
+                    "btn-check-update",
+                    Some(MiuixIcon::Refresh),
+                    if app.checking_version {
+                        "检查中..."
+                    } else {
+                        "检查 GitHub 更新"
+                    },
+                    MiuixSize::Md,
+                    MiuixTone::Primary,
+                    t,
+                    cx.listener(|this, _, _, cx| {
+                        this.check_latest_version(cx);
+                    }),
+                )),
         )
         .child(
             miuix_card(t)
@@ -1451,41 +1384,7 @@ fn pill_chip(
     t: &MiuixTheme,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    div()
-        .id(id)
-        .h(px(32.0))
-        .px(px(13.0))
-        .rounded(px(11.0))
-        .bg(if active { t.accent_blue } else { t.bg_elevated })
-        .border_1()
-        .border_color(if active {
-            t.accent_blue
-        } else {
-            t.border_subtle
-        })
-        .hover(move |s| {
-            if active {
-                s.bg(t.accent_blue)
-            } else {
-                s.bg(t.bg_card_hover).border_color(t.accent_blue)
-            }
-        })
-        .flex()
-        .items_center()
-        .text_size(px(12.0))
-        .font_weight(if active {
-            FontWeight::SEMIBOLD
-        } else {
-            FontWeight::NORMAL
-        })
-        .text_color(if active {
-            rgb(0xFFFFFF).into()
-        } else {
-            t.text_primary
-        })
-        .cursor_pointer()
-        .on_click(on_click)
-        .child(label)
+    miuix_chip(id, None, label, active, true, t, on_click)
 }
 
 fn mini_stat(
@@ -1517,7 +1416,7 @@ fn mini_stat(
 
 fn switch_row(
     id: &'static str,
-    icon: &'static str,
+    icon: MiuixIcon,
     title: &'static str,
     subtitle: &'static str,
     progress: f32,
@@ -1525,7 +1424,8 @@ fn switch_row(
     on_toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     div()
-        .py(px(11.0))
+        .min_h(px(56.0))
+        .py(px(10.0))
         .flex()
         .items_center()
         .justify_between()
@@ -1537,16 +1437,14 @@ fn switch_row(
                 .gap(px(12.0))
                 .child(
                     div()
-                        .w(px(32.0))
-                        .h(px(32.0))
-                        .rounded(px(9.0))
+                        .w(px(34.0))
+                        .h(px(34.0))
+                        .rounded(px(10.0))
                         .bg(t.bg_elevated)
                         .flex()
                         .items_center()
                         .justify_center()
-                        .text_size(px(14.0))
-                        .text_color(t.text_secondary)
-                        .child(icon),
+                        .child(miuix_icon(icon, 15.5, t.text_secondary)),
                 )
                 .child(
                     div()

@@ -2,6 +2,7 @@ use gpui::prelude::FluentBuilder;
 use gpui::*;
 use pili_bili::{format_count, format_relative_time};
 
+use crate::components::icons::{miuix_icon, MiuixIcon};
 use crate::components::miuix::{miuix_card, segment_tab};
 use crate::state::{format_time, InputTarget, InspectorTab, PiliApp, Route};
 use crate::theme::MiuixTheme;
@@ -42,8 +43,8 @@ pub(super) fn render_inspector(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl
                         .top(px(4.0))
                         .left(px(4.0 + tab_pill_left))
                         .w(px(53.3))
-                        .h(px(32.0))
-                        .rounded(px(9.0))
+                        .h(px(30.0))
+                        .rounded(px(9.5))
                         .bg(t.accent_blue)
                         .shadow_sm(),
                 )
@@ -317,7 +318,7 @@ fn render_intro_tab(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl IntoElemen
                 .gap(px(8.0))
                 .child(action_tile(
                     "act-like",
-                    "👍",
+                    MiuixIcon::ThumbUp,
                     "点赞",
                     likes_str,
                     app.liked,
@@ -328,7 +329,7 @@ fn render_intro_tab(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl IntoElemen
                 ))
                 .child(action_tile(
                     "act-coin",
-                    "◎",
+                    MiuixIcon::Coin,
                     "投币",
                     coins_str,
                     app.coined,
@@ -339,7 +340,7 @@ fn render_intro_tab(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl IntoElemen
                 ))
                 .child(action_tile(
                     "act-fav",
-                    "★",
+                    MiuixIcon::Star,
                     "收藏",
                     favs_str,
                     app.faved,
@@ -350,7 +351,7 @@ fn render_intro_tab(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl IntoElemen
                 ))
                 .child(action_tile(
                     "act-share",
-                    "↗",
+                    MiuixIcon::Share,
                     "分享",
                     shares_str,
                     false,
@@ -381,22 +382,24 @@ fn render_intro_tab(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl IntoElemen
                             .h(px(36.0))
                             .px(px(12.0))
                             .rounded(px(12.0))
-                            .bg(t.accent_blue_soft)
+                            .bg(t.nav_active_bg)
                             .border_1()
-                            .border_color(t.accent_blue)
-                            .hover(|s| s.bg(t.accent_blue))
+                            .border_color(t.accent_blue.opacity(0.35))
+                            .hover(|s| s.opacity(0.88))
+                            .active(|s| s.opacity(0.78))
                             .flex()
                             .items_center()
                             .justify_center()
                             .gap(px(6.0))
                             .text_size(px(12.0))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(t.text_primary)
+                            .text_color(t.nav_active_fg)
                             .cursor_pointer()
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.start_current_video_download(cx);
                             }))
-                            .child("↓ 缓存为无损 MP4（Rust 多线程）"),
+                            .child(miuix_icon(MiuixIcon::Download, 14.0, t.nav_active_fg))
+                            .child("缓存为无损 MP4（Rust 多线程）"),
                     )
                     .child(
                         div()
@@ -541,19 +544,24 @@ fn render_intro_tab(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl IntoElemen
 
 fn action_tile(
     id: &'static str,
-    icon: &'static str,
+    icon: MiuixIcon,
     label: &'static str,
     count: SharedString,
     active: bool,
     t: &MiuixTheme,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    let ic_col = if active {
+        t.accent_blue
+    } else {
+        t.text_primary
+    };
     div()
         .id(id)
         .py(px(10.0))
         .rounded(px(14.0))
         .bg(if active {
-            t.accent_blue_soft
+            t.nav_active_bg
         } else {
             t.bg_card
         })
@@ -564,27 +572,28 @@ fn action_tile(
             t.border_subtle
         })
         .hover(|s| s.bg(t.bg_card_hover))
+        .active(|s| s.opacity(0.84))
         .flex()
         .flex_col()
         .items_center()
         .justify_center()
-        .gap(px(3.0))
+        .gap(px(4.0))
         .cursor_pointer()
         .on_click(on_click)
-        .child(
-            div()
-                .text_size(px(14.0))
-                .text_color(if active {
-                    t.accent_blue
-                } else {
-                    t.text_primary
-                })
-                .child(icon),
-        )
+        .child(miuix_icon(icon, 16.5, ic_col))
         .child(
             div()
                 .text_size(px(11.0))
-                .text_color(t.text_secondary)
+                .font_weight(if active {
+                    FontWeight::SEMIBOLD
+                } else {
+                    FontWeight::NORMAL
+                })
+                .text_color(if active {
+                    t.nav_active_fg
+                } else {
+                    t.text_secondary
+                })
                 .child(label),
         )
         .child(
@@ -893,8 +902,11 @@ fn render_comments_tab(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl IntoEle
                                     .rounded(px(7.0))
                                     .bg(t.accent_blue_soft)
                                     .border_1()
-                                    .border_color(t.accent_blue.opacity(0.6))
-                                    .hover(|s| s.bg(t.accent_blue).text_color(rgb(0xFFFFFF)))
+                                    .border_color(t.accent_blue.opacity(0.45))
+                                    .hover(|s| s.opacity(0.86))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.0))
                                     .font_family(t.font_mono)
                                     .text_size(px(10.5))
                                     .text_color(t.accent_blue)
@@ -906,9 +918,15 @@ fn render_comments_tab(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl IntoEle
                                         } else {
                                             this.demo_pos_sec = sec;
                                         }
-                                        this.show_osd(format!("⏱ 空降跳转至 {label_osd}"), None, cx);
+                                        this.show_osd_icon(
+                                            MiuixIcon::Clock,
+                                            format!("空降跳转至 {label_osd}"),
+                                            None,
+                                            cx,
+                                        );
                                     }))
-                                    .child(format!("⏱ {label}"))
+                                    .child(miuix_icon(MiuixIcon::Clock, 11.0, t.accent_blue))
+                                    .child(label)
                             }))
                             .children(emotes.into_iter().map(|em| {
                                 div()
@@ -957,23 +975,24 @@ fn render_comments_tab(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl IntoEle
                         .flex()
                         .items_center()
                         .gap(px(12.0))
-                        .child(
+                        .child({
+                            let lk_col = if c.liked { t.accent_blue } else { t.text_muted };
                             div()
                                 .id(SharedString::from(format!("cmt-like-{idx}-{rpid}")))
+                                .flex()
+                                .items_center()
+                                .gap(px(4.0))
                                 .font_family(t.font_mono)
                                 .text_size(px(11.0))
-                                .text_color(if c.liked {
-                                    t.accent_blue
-                                } else {
-                                    t.text_muted
-                                })
+                                .text_color(lk_col)
                                 .cursor_pointer()
                                 .hover(|s| s.text_color(t.accent_blue))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.toggle_comment_like(rpid, cx);
                                 }))
-                                .child(format!("👍 {}", c.likes)),
-                        )
+                                .child(miuix_icon(MiuixIcon::ThumbUp, 12.0, lk_col))
+                                .child(c.likes.clone())
+                        })
                         .child(
                             div()
                                 .id(SharedString::from(format!("cmt-reply-{idx}-{rpid}")))
@@ -994,6 +1013,9 @@ fn render_comments_tab(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl IntoEle
                             d.child(
                                 div()
                                     .id(SharedString::from(format!("cmt-sub-{idx}-{rpid}")))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(3.0))
                                     .text_size(px(11.0))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(t.accent_blue)
@@ -1002,10 +1024,19 @@ fn render_comments_tab(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl IntoEle
                                         this.toggle_sub_replies(rpid, cx);
                                     }))
                                     .child(if expanded {
-                                        "收起回复 ⌃".to_string()
+                                        "收起回复".to_string()
                                     } else {
-                                        format!("查看 {} 条楼中楼 ›", c.rcount)
-                                    }),
+                                        format!("查看 {} 条楼中楼", c.rcount)
+                                    })
+                                    .child(miuix_icon(
+                                        if expanded {
+                                            MiuixIcon::ChevronUp
+                                        } else {
+                                            MiuixIcon::ChevronRight
+                                        },
+                                        11.5,
+                                        t.accent_blue,
+                                    )),
                             )
                         }),
                 )
@@ -1104,9 +1135,9 @@ fn render_comments_tab(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl IntoEle
                         this.load_comments_page(true, cx);
                     }))
                     .child(if app.comment_loading {
-                        "↻ 加载中..."
+                        "正在加载..."
                     } else {
-                        "加载更多评论 ↓"
+                        "加载更多评论"
                     }),
             )
         })
@@ -1155,17 +1186,7 @@ fn extract_comment_emotes(text: &str) -> Vec<String> {
             let tag = &after[..e];
             let count = tag.chars().count();
             if count > 0 && count <= 10 && !tag.contains('\n') {
-                let pretty = match tag {
-                    "doge" => "🐶 doge".into(),
-                    "笑哭" => "😂 笑哭".into(),
-                    "脱单doge" => "🐕 脱单doge".into(),
-                    "点赞" | "支持" => "👍 支持".into(),
-                    "妙啊" => "✨ 妙啊".into(),
-                    "吃瓜" => "🍉 吃瓜".into(),
-                    "思考" => "🤔 思考".into(),
-                    "打call" => "🎉 打call".into(),
-                    other => format!("☺ {other}"),
-                };
+                let pretty = format!("[{tag}]");
                 if !out.contains(&pretty) && out.len() < 4 {
                     out.push(pretty);
                 }
@@ -1469,3 +1490,4 @@ fn render_media_info_tab(app: &PiliApp) -> impl IntoElement {
                 )
         }))
 }
+

@@ -263,7 +263,7 @@ impl PiliApp {
                         app.mpv.open_stream_ext(stream_url, Some(title.clone()), 0.0, loudnorm, false);
                         app.video_detail = Some(detail);
                         app.play_data = Some(play);
-                        app.show_toast(format!("♫ 正在收听：{title}"), cx);
+                        app.show_toast(format!("正在收听：{title}"), cx);
                     }
                     cx.notify();
                 }

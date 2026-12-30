@@ -2,9 +2,10 @@ use gpui::prelude::FluentBuilder;
 use gpui::*;
 use pili_mpv::AudioNormMode;
 
+use crate::components::icons::{miuix_icon, MiuixIcon};
 use crate::state::PiliApp;
 
-/// Floating Miuix Frosted-Glass Audio Workbench Popover (1:1 match to Mockup 2).
+/// Floating Miuix Audio Workbench Popover (`Slider.kt` continuous click+drag 0..400% + `@pilinara_norm`).
 /// Anchored directly above the bottom player control bar.
 pub fn render_audio_popover(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl IntoElement {
     let t = &app.theme;
@@ -12,12 +13,13 @@ pub fn render_audio_popover(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl In
     let fill_ratio = (vol_pct / 400.0).clamp(0.0, 1.0) as f32;
     let mode = &app.mpv_snap.norm_mode;
     let is_boosted = vol_pct > 100.0;
+    let slider_bounds = app.vol_slider_bounds.clone();
 
     let norm_modes = [
         (AudioNormMode::DynaudnormBoost, "动态响度增强"),
         (AudioNormMode::Dynaudnorm, "预设 dynaudnorm"),
         (AudioNormMode::Loudnorm, "预设 loudnorm"),
-        (AudioNormMode::Disable, "禁用"),
+        (AudioNormMode::Disable, "禁用均衡"),
     ];
 
     let quick_vols: [f64; 5] = [50.0, 100.0, 150.0, 200.0, 300.0];
@@ -28,9 +30,9 @@ pub fn render_audio_popover(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl In
         .p(px(18.0))
         .rounded(px(22.0))
         .bg(if t.is_dark {
-            rgba(0x181C25F0)
+            rgba(0x1E2024F6)
         } else {
-            rgba(0xFFFFFFF2)
+            rgba(0xFFFFFFF8)
         })
         .border_1()
         .border_color(t.border_glass)
@@ -38,7 +40,6 @@ pub fn render_audio_popover(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl In
         .flex()
         .flex_col()
         .gap(px(14.0))
-        // Stop clicks from bubbling down to video stage, and allow mouse wheel to fine-tune 0~400%
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_scroll_wheel(cx.listener(|this, ev: &ScrollWheelEvent, _, cx| {
             cx.stop_propagation();
@@ -46,7 +47,7 @@ pub fn render_audio_popover(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl In
             let step = if dy > 0.0 { 5.0 } else { -5.0 };
             this.set_volume_pct(this.mpv_snap.volume_pct + step, cx);
         }))
-        // Header row: status dot + title + close button
+        // Header row: status dot + title + mute chip + close button
         .child(
             div()
                 .flex()
@@ -77,30 +78,45 @@ pub fn render_audio_popover(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl In
                         .flex()
                         .items_center()
                         .gap(px(6.0))
-                        .child(
+                        .child({
+                            let mute_fg = if app.mpv_snap.muted {
+                                t.accent_pink
+                            } else {
+                                t.text_secondary
+                            };
                             div()
                                 .id("audio-popover-mute")
-                                .px(px(8.0))
-                                .py(px(3.0))
+                                .h(px(26.0))
+                                .px(px(9.0))
                                 .rounded(px(8.0))
                                 .bg(if app.mpv_snap.muted {
-                                    t.accent_pink.opacity(0.22)
+                                    t.accent_pink.opacity(0.20)
                                 } else {
                                     t.bg_elevated
                                 })
                                 .hover(|s| s.bg(t.bg_card_hover))
+                                .active(|s| s.opacity(0.84))
+                                .flex()
+                                .items_center()
+                                .gap(px(5.0))
                                 .text_size(px(11.0))
-                                .text_color(if app.mpv_snap.muted {
-                                    t.accent_pink
-                                } else {
-                                    t.text_secondary
-                                })
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(mute_fg)
                                 .cursor_pointer()
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.toggle_mute(cx);
                                 }))
-                                .child(if app.mpv_snap.muted { "🔇 静音中" } else { "🔊 静音" }),
-                        )
+                                .child(miuix_icon(
+                                    if app.mpv_snap.muted {
+                                        MiuixIcon::VolumeMute
+                                    } else {
+                                        MiuixIcon::VolumeHigh
+                                    },
+                                    13.0,
+                                    mute_fg,
+                                ))
+                                .child(if app.mpv_snap.muted { "已静音" } else { "静音" })
+                        })
                         .child(
                             div()
                                 .id("audio-popover-close")
@@ -108,24 +124,22 @@ pub fn render_audio_popover(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl In
                                 .h(px(26.0))
                                 .rounded(px(8.0))
                                 .hover(|s| s.bg(t.bg_card_hover))
+                                .active(|s| s.bg(t.bg_elevated))
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .text_size(px(13.0))
-                                .text_color(t.text_secondary)
                                 .cursor_pointer()
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.show_audio_popover = false;
                                     this.anims.audio_popover.set_target(0.0);
                                     cx.notify();
                                 }))
-                                .child("×"),
+                                .child(miuix_icon(MiuixIcon::Close, 13.0, t.text_secondary)),
                         ),
                 ),
         )
-        // Divider
         .child(div().w_full().h(px(1.0)).bg(t.border_subtle))
-        // Section 1: Volume Gain (0% ~ 400%) + alimiter soft clip protection
+        // Section 1: Continuous Scrubbable Volume Gain Slider (0% ~ 400%)
         .child(
             div()
                 .flex()
@@ -141,7 +155,7 @@ pub fn render_audio_popover(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl In
                                 .text_size(px(12.5))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(t.text_secondary)
-                                .child("音量增益 · 防削波限幅"),
+                                .child("音量增益 · 防削波软限幅"),
                         )
                         .child(
                             div()
@@ -165,7 +179,7 @@ pub fn render_audio_popover(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl In
                                 ),
                         ),
                 )
-                // Interactive thick Miuix cyan->blue gradient slider track (300px usable width)
+                // Authentic Miuix Capsule Slider (`Slider.kt`) supporting exact click AND drag scrubbing!
                 .child(
                     div()
                         .id("audio-vol-slider")
@@ -175,34 +189,60 @@ pub fn render_audio_popover(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl In
                         .flex()
                         .items_center()
                         .cursor_pointer()
+                        .child(
+                            div().absolute().inset_0().child(
+                                canvas(
+                                    |_, _, _| {},
+                                    move |bounds, _, _, _| {
+                                        let bx: f32 = bounds.origin.x.into();
+                                        let bw: f32 = bounds.size.width.into();
+                                        if bw > 10.0 {
+                                            *slider_bounds.lock() = (bx, bw);
+                                        }
+                                    },
+                                )
+                                .size_full(),
+                            ),
+                        )
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|this, ev: &MouseDownEvent, _, cx| {
                                 cx.stop_propagation();
-                                // Click anywhere along the 300px track to set 0..400%
-                                // Step cleanly via mouse position relative to quick controls or drag
-                                let _ = ev;
-                                let next = if this.mpv_snap.volume_pct >= 380.0 {
-                                    100.0
+                                let (bx, bw) = *this.vol_slider_bounds.lock();
+                                let x: f32 = ev.position.x.into();
+                                let ratio = if bw > 10.0 {
+                                    ((x - bx) / bw).clamp(0.0, 1.0)
                                 } else {
-                                    (this.mpv_snap.volume_pct + 20.0).min(400.0)
+                                    0.25
                                 };
-                                this.set_volume_pct(next, cx);
+                                let pct = ((ratio as f64) * 400.0).round();
+                                this.set_volume_pct(pct, cx);
                             }),
                         )
-                        // Track background
+                        .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
+                            if ev.pressed_button == Some(MouseButton::Left) {
+                                let (bx, bw) = *this.vol_slider_bounds.lock();
+                                if bw > 10.0 {
+                                    let x: f32 = ev.position.x.into();
+                                    let ratio = ((x - bx) / bw).clamp(0.0, 1.0);
+                                    let pct = ((ratio as f64) * 400.0).round();
+                                    this.set_volume_pct(pct, cx);
+                                }
+                            }
+                        }))
+                        // Capsule track + active gradient fill
                         .child(
                             div()
                                 .w(px(300.0))
-                                .h(px(10.0))
-                                .rounded(px(5.0))
+                                .h(px(12.0))
+                                .rounded(px(6.0))
                                 .bg(t.bg_elevated)
                                 .overflow_hidden()
                                 .child(
                                     div()
                                         .w(px(300.0 * fill_ratio))
                                         .h_full()
-                                        .rounded(px(5.0))
+                                        .rounded(px(6.0))
                                         .bg(linear_gradient(
                                             90.0,
                                             linear_color_stop(t.accent_cyan, 0.0),
@@ -210,21 +250,31 @@ pub fn render_audio_popover(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl In
                                         )),
                                 ),
                         )
-                        // Tactile vertical capsule thumb
+                        // 100% reference tick mark (75px = 25% of 300px)
                         .child(
                             div()
                                 .absolute()
-                                .left(px((300.0 * fill_ratio - 6.0).clamp(0.0, 288.0)))
-                                .w(px(12.0))
-                                .h(px(22.0))
-                                .rounded(px(6.0))
-                                .bg(rgb(0xE8F1FF))
-                                .border_1()
+                                .left(px(75.0))
+                                .w(px(2.0))
+                                .h(px(6.0))
+                                .rounded_full()
+                                .bg(rgba(0xFFFFFF66)),
+                        )
+                        // Tactile Miuix circular thumb
+                        .child(
+                            div()
+                                .absolute()
+                                .left(px((300.0 * fill_ratio - 9.0).clamp(0.0, 282.0)))
+                                .w(px(18.0))
+                                .h(px(18.0))
+                                .rounded_full()
+                                .bg(rgb(0xFFFFFF))
+                                .border_2()
                                 .border_color(t.accent_blue)
                                 .shadow_md(),
                         ),
                 )
-                // Fine-grain quick step chips (-10% / presets / +10% / 400%)
+                // Fine-grain quick step chips (-10% / presets / +10%)
                 .child(
                     div()
                         .flex()
@@ -234,11 +284,14 @@ pub fn render_audio_popover(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl In
                         .child(
                             div()
                                 .id("vol-minus")
-                                .px(px(7.0))
-                                .py(px(3.0))
-                                .rounded(px(7.0))
+                                .h(px(26.0))
+                                .px(px(7.5))
+                                .rounded(px(8.0))
                                 .bg(t.bg_elevated)
                                 .hover(|s| s.bg(t.bg_card_hover))
+                                .active(|s| s.opacity(0.82))
+                                .flex()
+                                .items_center()
                                 .font_family(t.font_mono)
                                 .text_size(px(11.0))
                                 .text_color(t.text_secondary)
@@ -252,25 +305,33 @@ pub fn render_audio_popover(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl In
                             let selected = (vol_pct - v).abs() < 5.0;
                             div()
                                 .id(SharedString::from(format!("vol-preset-{}", v as u32)))
-                                .px(px(7.0))
-                                .py(px(3.0))
-                                .rounded(px(7.0))
+                                .h(px(26.0))
+                                .px(px(7.5))
+                                .rounded(px(8.0))
                                 .bg(if selected {
-                                    t.accent_blue_soft
+                                    t.nav_active_bg
                                 } else {
                                     t.bg_elevated
                                 })
                                 .border_1()
                                 .border_color(if selected {
-                                    t.accent_blue
+                                    t.accent_blue.opacity(0.45)
                                 } else {
                                     Hsla::transparent_black()
                                 })
                                 .hover(|s| s.bg(t.bg_card_hover))
+                                .active(|s| s.opacity(0.82))
+                                .flex()
+                                .items_center()
                                 .font_family(t.font_mono)
                                 .text_size(px(10.5))
+                                .font_weight(if selected {
+                                    FontWeight::SEMIBOLD
+                                } else {
+                                    FontWeight::NORMAL
+                                })
                                 .text_color(if selected {
-                                    t.accent_blue
+                                    t.nav_active_fg
                                 } else {
                                     t.text_secondary
                                 })
@@ -283,11 +344,14 @@ pub fn render_audio_popover(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl In
                         .child(
                             div()
                                 .id("vol-plus")
-                                .px(px(7.0))
-                                .py(px(3.0))
-                                .rounded(px(7.0))
+                                .h(px(26.0))
+                                .px(px(7.5))
+                                .rounded(px(8.0))
                                 .bg(t.bg_elevated)
                                 .hover(|s| s.bg(t.bg_card_hover))
+                                .active(|s| s.opacity(0.82))
+                                .flex()
+                                .items_center()
                                 .font_family(t.font_mono)
                                 .text_size(px(11.0))
                                 .text_color(t.text_secondary)
@@ -302,17 +366,26 @@ pub fn render_audio_popover(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl In
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(5.0))
+                        .gap(px(6.0))
                         .text_size(px(11.0))
                         .text_color(if is_boosted {
                             t.accent_cyan
                         } else {
                             t.text_muted
                         })
+                        .child(miuix_icon(
+                            MiuixIcon::Shield,
+                            12.5,
+                            if is_boosted {
+                                t.accent_cyan
+                            } else {
+                                t.text_muted
+                            },
+                        ))
                         .child(if is_boosted {
-                            "◈ alimiter 软限幅保护中（target=alimiter 零削波）"
+                            "alimiter 软限幅保护中（零削波失真）"
                         } else {
-                            "◇ 原生音量直通（超过 100% 自动启用 alimiter 软限幅）"
+                            "原生音量直通（超过 100% 自动启用 alimiter 软限幅）"
                         }),
                 ),
         )
@@ -346,7 +419,7 @@ pub fn render_audio_popover(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl In
                             } else {
                                 t.border_subtle
                             };
-                            let fg = if active {
+                            let fg: Hsla = if active {
                                 rgb(0xFFFFFF).into()
                             } else {
                                 t.text_primary
@@ -366,6 +439,7 @@ pub fn render_audio_popover(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl In
                                 .border_1()
                                 .border_color(border)
                                 .hover(move |s| s.bg(hover_bg))
+                                .active(|s| s.opacity(0.86))
                                 .flex()
                                 .items_center()
                                 .justify_between()
@@ -385,13 +459,7 @@ pub fn render_audio_popover(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl In
                                         .child(label),
                                 )
                                 .when(active, |d| {
-                                    d.child(
-                                        div()
-                                            .text_size(px(12.0))
-                                            .font_weight(FontWeight::BOLD)
-                                            .text_color(rgb(0xFFFFFF))
-                                            .child("✓"),
-                                    )
+                                    d.child(miuix_icon(MiuixIcon::Check, 13.5, rgb(0xFFFFFF)))
                                 })
                         })),
                 ),

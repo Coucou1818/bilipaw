@@ -24,6 +24,7 @@ use serde::Deserialize;
 use smallvec::SmallVec;
 
 use crate::anim::FolmeSpring;
+use crate::components::icons::MiuixIcon;
 use crate::covers::{generate_cover, generate_stage_backdrop};
 use crate::danmaku::{schedule_danmaku, DanmakuPrefs, ScheduledDanmaku, WebMaskTimeline};
 use crate::state::m5_state::{
@@ -52,20 +53,33 @@ pub enum Route {
 }
 
 impl Route {
-    /// Returns the index in the left navigation rail (0..=6 for main nav, None for Settings/Player/UpSpace).
+    /// Returns the index in the main 6-item navigation rail (`nav_entries()` in `nav_rail.rs`).
     pub fn rail_index(self) -> Option<usize> {
         match self {
-            Route::Home | Route::Player => Some(0),
+            Route::Home
+            | Route::Popular
+            | Route::Weekly
+            | Route::Bangumi
+            | Route::Live
+            | Route::Player => Some(0),
             Route::Dynamic => Some(1),
-            Route::Popular => Some(2),
+            Route::Library => Some(2),
+            Route::Listen => Some(3),
+            Route::Download => Some(4),
+            Route::Messages => Some(5),
+            Route::UpSpace | Route::Settings => None,
+        }
+    }
+
+    /// Returns the index in the 5-item Top Bar browse segmented control (`推荐/热门/每周必看/番剧/直播`).
+    pub fn top_tab_index(self) -> Option<usize> {
+        match self {
+            Route::Home => Some(0),
+            Route::Popular => Some(1),
             Route::Weekly => Some(2),
             Route::Bangumi => Some(3),
             Route::Live => Some(4),
-            Route::Library => Some(5),
-            Route::Listen => Some(5),
-            Route::Download => Some(6),
-            Route::Messages => None,
-            Route::UpSpace | Route::Settings => None,
+            _ => None,
         }
     }
 }
@@ -157,6 +171,7 @@ pub struct CardContextMenu {
 
 #[derive(Clone)]
 pub struct PlayerOsd {
+    pub icon: Option<MiuixIcon>,
     pub text: SharedString,
     pub progress: Option<f32>,
     pub ticks: u16,
@@ -301,10 +316,13 @@ pub struct RustCoreSettings {
     pub last_bytes_served: u64,
 }
 
-/// Complete Miuix / BiliPai Folme Spring Animation Controller stepped cleanly at 60Hz.
+/// Complete Miuix / HyperOS 2 Folme Spring Animation Controller stepped cleanly at 60Hz.
 pub struct AppAnims {
     pub last_step: Instant,
     pub nav_pill_idx: FolmeSpring,
+    pub nav_pill_trail: FolmeSpring,
+    pub top_tab_idx: FolmeSpring,
+    pub top_tab_trail: FolmeSpring,
     pub page_enter: FolmeSpring,
     pub inspector_tab_idx: FolmeSpring,
     pub inspector_width: FolmeSpring,
@@ -348,16 +366,19 @@ impl AppAnims {
         Self {
             last_step: Instant::now(),
             nav_pill_idx: FolmeSpring::nav_pill(0.0),
+            nav_pill_trail: FolmeSpring::nav_pill_trail(0.0),
+            top_tab_idx: FolmeSpring::nav_pill(0.0),
+            top_tab_trail: FolmeSpring::nav_pill_trail(0.0),
             page_enter: FolmeSpring::page_transition(),
-            inspector_tab_idx: FolmeSpring::nav_pill(0.0),
+            inspector_tab_idx: FolmeSpring::segmented_pill(0.0),
             inspector_width: FolmeSpring::panel_slide(356.0),
             nav_rail_width: FolmeSpring::panel_slide(if settings.nav_collapsed { 64.0 } else { 180.0 }),
-            audio_popover: FolmeSpring::new(0.0, 0.76, 0.24),
-            quality_popover: FolmeSpring::new(0.0, 0.76, 0.24),
-            palette_modal: FolmeSpring::new(0.0, 0.80, 0.26),
-            login_modal: FolmeSpring::new(0.0, 0.80, 0.26),
-            toast_slide: FolmeSpring::new(0.0, 0.74, 0.28),
-            controls_alpha: FolmeSpring::new(1.0, 0.90, 0.24),
+            audio_popover: FolmeSpring::popup_spring(),
+            quality_popover: FolmeSpring::popup_spring(),
+            palette_modal: FolmeSpring::dialog_spring(),
+            login_modal: FolmeSpring::dialog_spring(),
+            toast_slide: FolmeSpring::popup_spring(),
+            controls_alpha: FolmeSpring::new(1.0, 0.94, 0.24),
             switches,
         }
     }
@@ -382,6 +403,9 @@ impl AppAnims {
         self.last_step = Instant::now();
         let mut active = false;
         active |= self.nav_pill_idx.step(dt);
+        active |= self.nav_pill_trail.step(dt);
+        active |= self.top_tab_idx.step(dt);
+        active |= self.top_tab_trail.step(dt);
         active |= self.page_enter.step(dt);
         active |= self.inspector_tab_idx.step(dt);
         active |= self.inspector_width.step(dt);
@@ -543,6 +567,7 @@ pub struct PiliApp {
     pub video_fullscreen: bool,
     pub seek_bar_bounds: Arc<parking_lot::Mutex<(f32, f32)>>,
     pub listen_bar_bounds: Arc<parking_lot::Mutex<(f32, f32)>>,
+    pub vol_slider_bounds: Arc<parking_lot::Mutex<(f32, f32)>>,
     pub last_player_mouse_move: Instant,
     pub controls_hovering: bool,
     pub player_osd: Option<PlayerOsd>,
@@ -866,6 +891,7 @@ impl PiliApp {
             video_fullscreen: false,
             seek_bar_bounds: Arc::new(parking_lot::Mutex::new((0.0, 0.0))),
             listen_bar_bounds: Arc::new(parking_lot::Mutex::new((0.0, 0.0))),
+            vol_slider_bounds: Arc::new(parking_lot::Mutex::new((0.0, 0.0))),
             last_player_mouse_move: Instant::now(),
             controls_hovering: false,
             player_osd: None,
@@ -1482,7 +1508,7 @@ impl PiliApp {
                             self.demo_pos_sec = end;
                         }
                         self.show_toast(
-                            format!("⏭ 空降助手自动跳过「{}」→ {}", seg.category_cn(), format_time(end)),
+                            format!("空降助手自动跳过「{}」至 {}", seg.category_cn(), format_time(end)),
                             cx,
                         );
                     } else {
@@ -1515,10 +1541,13 @@ impl PiliApp {
             dirty = true;
         }
 
-        // 10. Toast countdown (~3 seconds = 180 ticks at 60Hz)
+        // 10. Toast countdown (~3 seconds = 180 ticks at 60Hz) with smooth Folme exit slide
         if self.toast_ticks > 0 {
             self.toast_ticks -= 1;
-            if self.toast_ticks == 0 {
+            if self.toast_ticks == 16 {
+                self.anims.toast_slide.set_target(0.0);
+                dirty = true;
+            } else if self.toast_ticks == 0 {
                 self.toast_msg = None;
                 self.anims.toast_slide.set_target(0.0);
                 dirty = true;
@@ -1572,6 +1601,11 @@ impl PiliApp {
             self.anims.quality_popover.set_target(0.0);
             if let Some(idx) = next.rail_index() {
                 self.anims.nav_pill_idx.set_target(idx as f32);
+                self.anims.nav_pill_trail.set_target(idx as f32);
+            }
+            if let Some(tidx) = next.top_tab_index() {
+                self.anims.top_tab_idx.set_target(tidx as f32);
+                self.anims.top_tab_trail.set_target(tidx as f32);
             }
             self.anims.page_enter.trigger_from(0.0, 1.0);
             if next != Route::Player && self.input_target == InputTarget::DanmakuCompose {
@@ -1655,6 +1689,11 @@ impl PiliApp {
             self.route = prev;
             if let Some(idx) = prev.rail_index() {
                 self.anims.nav_pill_idx.set_target(idx as f32);
+                self.anims.nav_pill_trail.set_target(idx as f32);
+            }
+            if let Some(tidx) = prev.top_tab_index() {
+                self.anims.top_tab_idx.set_target(tidx as f32);
+                self.anims.top_tab_trail.set_target(tidx as f32);
             }
             self.anims.page_enter.trigger_from(0.0, 1.0);
             self.show_audio_popover = false;
@@ -1670,6 +1709,11 @@ impl PiliApp {
             self.route = next;
             if let Some(idx) = next.rail_index() {
                 self.anims.nav_pill_idx.set_target(idx as f32);
+                self.anims.nav_pill_trail.set_target(idx as f32);
+            }
+            if let Some(tidx) = next.top_tab_index() {
+                self.anims.top_tab_idx.set_target(tidx as f32);
+                self.anims.top_tab_trail.set_target(tidx as f32);
             }
             self.anims.page_enter.trigger_from(0.0, 1.0);
             self.show_audio_popover = false;
@@ -1895,12 +1939,17 @@ impl PiliApp {
             if !window.is_fullscreen() {
                 window.toggle_fullscreen();
             }
-            self.show_osd("⛶ 已进入视频全屏（按 Esc / F / 双击退出）", None, cx);
+            self.show_osd_icon(
+                MiuixIcon::Fullscreen,
+                "已进入视频全屏（按 Esc / F / 双击退出）",
+                None,
+                cx,
+            );
         } else {
             if window.is_fullscreen() {
                 window.toggle_fullscreen();
             }
-            self.show_osd("⤢ 已退出全屏", None, cx);
+            self.show_osd_icon(MiuixIcon::ExitFullscreen, "已退出全屏", None, cx);
         }
         cx.notify();
     }
@@ -1933,10 +1982,22 @@ impl PiliApp {
     pub fn active_quality_label(&self) -> String {
         if let Some(pd) = &self.play_data {
             if let Some(s) = pd.videos.get(self.selected_stream_idx) {
-                return s.label.clone();
+                return format!("{} · {}", pili_bili::quality_label(s.id), s.codec);
             }
         }
-        format!("{} {}", self.mpv_snap.video_height, self.mpv_snap.video_codec)
+        let h = self.mpv_snap.video_height.max(360);
+        let q = if h >= 2000 {
+            "4K"
+        } else if h >= 1000 {
+            "1080P"
+        } else if h >= 700 {
+            "720P"
+        } else if h >= 460 {
+            "480P"
+        } else {
+            "360P"
+        };
+        format!("{q} · {}", self.mpv_snap.video_codec.to_uppercase())
     }
 
     pub fn is_text_input_active(&self) -> bool {
@@ -1978,7 +2039,12 @@ impl PiliApp {
                         if ch.is_ascii_digit() {
                             let pct = (ch as u8 - b'0') as f64 / 10.0;
                             self.seek_ratio(pct, cx);
-                            self.show_osd(format!("⏩ 跳转至 {}%", (ch as u8 - b'0') * 10), Some(pct as f32), cx);
+                            self.show_osd_icon(
+                                MiuixIcon::SkipNext,
+                                format!("跳转至 {}%", (ch as u8 - b'0') * 10),
+                                Some(pct as f32),
+                                cx,
+                            );
                             return;
                         }
                     }
@@ -2007,19 +2073,42 @@ impl PiliApp {
                     "up" => {
                         let next = (self.mpv_snap.volume_pct + 5.0).clamp(0.0, 400.0);
                         self.set_volume_pct(next, cx);
-                        self.show_osd(format!("🔊 音量 {:.0}%", next), Some((next / 400.0) as f32), cx);
+                        self.show_osd_icon(
+                            MiuixIcon::VolumeHigh,
+                            format!("音量 {:.0}%", next),
+                            Some((next / 400.0) as f32),
+                            cx,
+                        );
                         return;
                     }
                     "down" => {
                         let next = (self.mpv_snap.volume_pct - 5.0).clamp(0.0, 400.0);
                         self.set_volume_pct(next, cx);
-                        self.show_osd(format!("🔉 音量 {:.0}%", next), Some((next / 400.0) as f32), cx);
+                        self.show_osd_icon(
+                            if next <= 0.5 {
+                                MiuixIcon::VolumeMute
+                            } else {
+                                MiuixIcon::VolumeHigh
+                            },
+                            format!("音量 {:.0}%", next),
+                            Some((next / 400.0) as f32),
+                            cx,
+                        );
                         return;
                     }
                     "d" | "D" => {
                         self.show_danmaku = !self.show_danmaku;
-                        self.show_osd(
-                            if self.show_danmaku { "💬 弹幕已开启" } else { "🚫 弹幕已隐藏" },
+                        self.show_osd_icon(
+                            if self.show_danmaku {
+                                MiuixIcon::DanmakuOn
+                            } else {
+                                MiuixIcon::DanmakuOff
+                            },
+                            if self.show_danmaku {
+                                "弹幕已开启"
+                            } else {
+                                "弹幕已隐藏"
+                            },
                             None,
                             cx,
                         );
@@ -2027,8 +2116,13 @@ impl PiliApp {
                     }
                     "w" | "W" => {
                         self.toggle_theater_mode(cx);
-                        self.show_osd(
-                            if self.theater_mode { "▭ 宽屏剧场模式" } else { "◧ 标准检查器视图" },
+                        self.show_osd_icon(
+                            MiuixIcon::Theater,
+                            if self.theater_mode {
+                                "宽屏剧场模式"
+                            } else {
+                                "标准检查器视图"
+                            },
                             None,
                             cx,
                         );
