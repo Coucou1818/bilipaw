@@ -1,6 +1,7 @@
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 
+use crate::components::icons::{miuix_icon, MiuixIcon};
 use crate::state::{CardContextMenu, PiliApp};
 
 /// Floating Right-Click Context Menu for video cards across Home / Dynamic / Library / Space.
@@ -74,13 +75,13 @@ pub fn render_context_menu(
                         .child(menu.title.clone()),
                 )
                 .child(div().w_full().h(px(1.0)).mb(px(2.0)).bg(t.border_subtle))
-                .child(ctx_row("ctx-play", "▶", "立即加速播放", t, cx.listener(move |this, _, _, cx| {
+                .child(ctx_row("ctx-play", MiuixIcon::Play, "立即加速播放", false, t, cx.listener(move |this, _, _, cx| {
                     this.context_menu = None;
                     if !bvid_play.is_empty() {
                         this.open_bili_video_fast(bvid_play.clone(), cid_play, cx);
                     }
                 })))
-                .child(ctx_row("ctx-wl", "🕒", "加入「稍后再看」", t, cx.listener(move |this, _, _, cx| {
+                .child(ctx_row("ctx-wl", MiuixIcon::Clock, "加入「稍后再看」", false, t, cx.listener(move |this, _, _, cx| {
                     if !bvid_wl.is_empty() {
                         this.add_to_watch_later(bvid_wl.clone(), cx);
                     }
@@ -90,14 +91,14 @@ pub fn render_context_menu(
                     let cid_l = menu.cid;
                     let title_l = menu.title.clone();
                     let up_l = menu.up_name.clone();
-                    ctx_row("ctx-listen", "♫", "加入「听视频」队列", t, cx.listener(move |this, _, _, cx| {
+                    ctx_row("ctx-listen", MiuixIcon::Headphones, "加入「听视频」队列", false, t, cx.listener(move |this, _, _, cx| {
                         this.context_menu = None;
                         if !bvid_l.is_empty() {
                             this.enqueue_listen_card(bvid_l.clone(), cid_l, title_l.clone(), up_l.clone(), up_mid, cx);
                         }
                     }))
                 })
-                .child(ctx_row("ctx-copy", "📋", "复制 BV 号与链接", t, cx.listener(move |this, _, _, cx| {
+                .child(ctx_row("ctx-copy", MiuixIcon::Copy, "复制 BV 号与链接", false, t, cx.listener(move |this, _, _, cx| {
                     this.context_menu = None;
                     if !bvid_copy.is_empty() {
                         let url = format!("https://www.bilibili.com/video/{bvid_copy}");
@@ -106,15 +107,16 @@ pub fn render_context_menu(
                     }
                 })))
                 .when(up_mid > 0, |d| {
-                    d.child(ctx_row("ctx-space", "👤", "进入 UP 主个人空间", t, cx.listener(move |this, _, _, cx| {
+                    d.child(ctx_row("ctx-space", MiuixIcon::User, "进入 UP 主个人空间", false, t, cx.listener(move |this, _, _, cx| {
                         this.open_up_space(up_mid, cx);
                     })))
                 })
                 .child(div().w_full().h(px(1.0)).my(px(2.0)).bg(t.border_subtle))
                 .child(ctx_row(
                     "ctx-block",
-                    "🚫",
+                    MiuixIcon::Block,
                     format!("屏蔽「{}」", menu.up_name),
+                    true,
                     t,
                     cx.listener(move |this, _, _, cx| {
                         this.block_up_name(up_name.clone(), cx);
@@ -125,25 +127,37 @@ pub fn render_context_menu(
 
 fn ctx_row(
     id: &'static str,
-    icon: &'static str,
+    icon: MiuixIcon,
     label: impl Into<SharedString>,
+    danger: bool,
     t: &crate::theme::MiuixTheme,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    let fg: Hsla = if danger {
+        rgb(0xF05243).into()
+    } else {
+        t.text_primary
+    };
+    let ic_col: Hsla = if danger {
+        rgb(0xF05243).into()
+    } else {
+        t.text_secondary
+    };
     div()
         .id(id)
         .h(px(34.0))
         .px(px(10.0))
         .rounded(px(10.0))
         .hover(|s| s.bg(t.bg_card_hover))
+        .active(|s| s.bg(t.bg_elevated))
         .flex()
         .items_center()
         .gap(px(9.0))
         .text_size(px(12.5))
-        .text_color(t.text_primary)
+        .text_color(fg)
         .cursor_pointer()
         .on_click(on_click)
-        .child(div().text_size(px(13.0)).child(icon))
+        .child(miuix_icon(icon, 14.5, ic_col))
         .child(label.into())
 }
 
@@ -288,26 +302,29 @@ pub fn render_bangumi_modal(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl In
                                                         .h(px(28.0))
                                                         .rounded(px(9.0))
                                                         .hover(|s| s.bg(t.bg_card_hover))
+                                                        .active(|s| s.bg(t.bg_elevated))
                                                         .flex()
                                                         .items_center()
                                                         .justify_center()
-                                                        .text_size(px(15.0))
-                                                        .text_color(t.text_secondary)
                                                         .cursor_pointer()
                                                         .on_click(cx.listener(|this, _, _, cx| {
                                                             this.active_bangumi_modal = None;
                                                             cx.notify();
                                                         }))
-                                                        .child("×"),
+                                                        .child(miuix_icon(MiuixIcon::Close, 14.0, t.text_secondary)),
                                                 ),
                                         )
                                         .child(
                                             div()
+                                                .flex()
+                                                .items_center()
+                                                .gap(px(5.0))
                                                 .font_family(t.font_mono)
                                                 .text_size(px(12.0))
                                                 .text_color(t.accent_cyan)
+                                                .child(miuix_icon(MiuixIcon::Star, 13.0, t.accent_cyan))
                                                 .child(format!(
-                                                    "★ {} 分  ·  {}  ·  {}",
+                                                    "{} 分  ·  {}  ·  {}",
                                                     detail.rating, detail.areas, detail.new_ep_desc
                                                 )),
                                         )
@@ -330,13 +347,15 @@ pub fn render_bangumi_modal(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl In
                                             let d_play = detail_clone.clone();
                                             div()
                                                 .id("bangumi-play-ep1")
-                                                .h(px(36.0))
+                                                .h(px(38.0))
                                                 .px(px(18.0))
                                                 .rounded(px(12.0))
                                                 .bg(t.accent_blue)
-                                                .hover(|s| s.opacity(0.9))
+                                                .hover(|s| s.opacity(0.92))
+                                                .active(|s| s.opacity(0.82))
                                                 .flex()
                                                 .items_center()
+                                                .gap(px(6.0))
                                                 .text_size(px(12.5))
                                                 .font_weight(FontWeight::SEMIBOLD)
                                                 .text_color(rgb(0xFFFFFF))
@@ -344,18 +363,24 @@ pub fn render_bangumi_modal(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl In
                                                 .on_click(cx.listener(move |this, _, _, cx| {
                                                     this.play_bangumi_episode(d_play.clone(), 0, cx);
                                                 }))
-                                                .child("▶ 立即播放正片")
+                                                .child(miuix_icon(MiuixIcon::Play, 13.5, rgb(0xFFFFFF)))
+                                                .child("立即播放正片")
                                         })
-                                        .child(
+                                        .child({
+                                            let fl_fg = if detail.following {
+                                                t.text_secondary
+                                            } else {
+                                                t.accent_pink
+                                            };
                                             div()
                                                 .id("bangumi-follow-btn")
-                                                .h(px(36.0))
+                                                .h(px(38.0))
                                                 .px(px(16.0))
                                                 .rounded(px(12.0))
                                                 .bg(if detail.following {
                                                     t.bg_elevated
-                                                 } else {
-                                                    t.accent_pink.opacity(0.22)
+                                                } else {
+                                                    t.accent_pink.opacity(0.18)
                                                 })
                                                 .border_1()
                                                 .border_color(if detail.following {
@@ -363,25 +388,28 @@ pub fn render_bangumi_modal(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl In
                                                 } else {
                                                     t.accent_pink
                                                 })
+                                                .active(|s| s.opacity(0.82))
                                                 .flex()
                                                 .items_center()
+                                                .gap(px(6.0))
                                                 .text_size(px(12.5))
                                                 .font_weight(FontWeight::SEMIBOLD)
-                                                .text_color(if detail.following {
-                                                    t.text_secondary
-                                                } else {
-                                                    t.accent_pink
-                                                })
+                                                .text_color(fl_fg)
                                                 .cursor_pointer()
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     this.toggle_follow_active_bangumi(cx);
                                                 }))
-                                                .child(if detail.following {
-                                                    "✓ 已追番"
-                                                } else {
-                                                    "♥ 追番"
-                                                }),
-                                        ),
+                                                .child(miuix_icon(
+                                                    if detail.following {
+                                                        MiuixIcon::Check
+                                                    } else {
+                                                        MiuixIcon::Heart
+                                                    },
+                                                    13.5,
+                                                    fl_fg,
+                                                ))
+                                                .child(if detail.following { "已追番" } else { "追番" })
+                                        }),
                                 ),
                         ),
                 )
@@ -517,16 +545,16 @@ pub fn render_ocr_modal(app: &PiliApp, text: &str, cx: &mut Context<PiliApp>) ->
                                 .h(px(26.0))
                                 .rounded(px(8.0))
                                 .hover(|s| s.bg(t.bg_card_hover))
+                                .active(|s| s.bg(t.bg_elevated))
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .text_color(t.text_secondary)
                                 .cursor_pointer()
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.ocr_result_text = None;
                                     cx.notify();
                                 }))
-                                .child("×"),
+                                .child(miuix_icon(MiuixIcon::Close, 13.5, t.text_secondary)),
                         ),
                 )
                 .child(
