@@ -1,7 +1,8 @@
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 
-use crate::components::miuix::miuix_card;
+use crate::components::icons::MiuixIcon;
+use crate::components::miuix::{miuix_button, miuix_card, MiuixSize, MiuixTone};
 use crate::state::{format_bytes_mb, DownloadPhase, PiliApp};
 
 /// Multi-Thread Multi-CDN Downloader & Pure-Rust Zero-Reencode Lossless MP4 Export Center.
@@ -124,66 +125,40 @@ pub fn render_download_page(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl In
                         .flex()
                         .items_center()
                         .gap(px(8.0))
-                        .child(
-                            div()
-                                .id("dl-split-play")
-                                .h(px(34.0))
-                                .px(px(13.0))
-                                .rounded(px(10.0))
-                                .bg(t.bg_elevated)
-                                .border_1()
-                                .border_color(t.border_subtle)
-                                .hover(|s| s.bg(t.bg_card_hover))
-                                .flex()
-                                .items_center()
-                                .text_size(px(12.0))
-                                .text_color(t.text_primary)
-                                .cursor_pointer()
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.open_offline_split_track_dialog(cx);
-                                }))
-                                .child("▶ 离线分轨播放"),
-                        )
-                        .child(
-                            div()
-                                .id("dl-refresh-local")
-                                .h(px(34.0))
-                                .px(px(13.0))
-                                .rounded(px(10.0))
-                                .bg(t.bg_elevated)
-                                .border_1()
-                                .border_color(t.border_subtle)
-                                .hover(|s| s.bg(t.bg_card_hover))
-                                .flex()
-                                .items_center()
-                                .text_size(px(12.0))
-                                .text_color(t.text_primary)
-                                .cursor_pointer()
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.refresh_local_exports();
-                                    cx.notify();
-                                }))
-                                .child("↻ 刷新列表"),
-                        )
-                        .child(
-                            div()
-                                .id("dl-open-folder")
-                                .h(px(34.0))
-                                .px(px(14.0))
-                                .rounded(px(10.0))
-                                .bg(t.accent_blue)
-                                .hover(|s| s.bg(rgb(0x3B8BFF)))
-                                .flex()
-                                .items_center()
-                                .text_size(px(12.0))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(0xFFFFFF))
-                                .cursor_pointer()
-                                .on_click(cx.listener(move |this, _, _, _| {
-                                    this.open_folder_in_explorer(&dir_for_btn, false);
-                                }))
-                                .child("📂 打开导出目录"),
-                        ),
+                        .child(miuix_button(
+                            "dl-split-play",
+                            Some(MiuixIcon::Play),
+                            "离线分轨播放",
+                            MiuixSize::Md,
+                            MiuixTone::Secondary,
+                            t,
+                            cx.listener(|this, _, _, cx| {
+                                this.open_offline_split_track_dialog(cx);
+                            }),
+                        ))
+                        .child(miuix_button(
+                            "dl-refresh-local",
+                            Some(MiuixIcon::Refresh),
+                            "刷新列表",
+                            MiuixSize::Md,
+                            MiuixTone::Secondary,
+                            t,
+                            cx.listener(|this, _, _, cx| {
+                                this.refresh_local_exports();
+                                cx.notify();
+                            }),
+                        ))
+                        .child(miuix_button(
+                            "dl-open-folder",
+                            Some(MiuixIcon::Folder),
+                            "打开导出目录",
+                            MiuixSize::Md,
+                            MiuixTone::Primary,
+                            t,
+                            cx.listener(move |this, _, _, _| {
+                                this.open_folder_in_explorer(&dir_for_btn, false);
+                            }),
+                        )),
                 ),
         )
         // Active / Recent Rust Download + Remux Jobs
@@ -232,17 +207,17 @@ pub fn render_download_page(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl In
                             speed_mb
                         ),
                         DownloadPhase::Muxing => {
-                            "⚡ 分片下载完毕，正在纯 Rust 零重编码封装标准 MP4...".into()
+                            "分片下载完毕，正在纯 Rust 零重编码封装标准 MP4...".into()
                         }
                         DownloadPhase::Done {
                             size_bytes,
                             duration_ms,
                         } => format!(
-                            "✓ 无损 MP4 封装完成 · {} · 封装耗时 {}ms",
+                            "无损 MP4 封装完成 · {} · 封装耗时 {}ms",
                             format_bytes_mb(*size_bytes),
                             duration_ms
                         ),
-                        DownloadPhase::Failed(err) => format!("✕ 失败：{err}"),
+                        DownloadPhase::Failed(err) => format!("封装失败：{err}"),
                         DownloadPhase::Cancelled => "已取消".into(),
                     };
                     let out_path_play = job.output_mp4.clone();
@@ -317,44 +292,31 @@ pub fn render_download_page(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl In
                                         .items_center()
                                         .gap(px(6.0))
                                         .when(is_done, |row| {
-                                            row.child(
-                                                div()
-                                                    .id(SharedString::from(format!(
-                                                        "dl-play-{job_id}"
-                                                    )))
-                                                    .px(px(11.0))
-                                                    .py(px(6.0))
-                                                    .rounded(px(9.0))
-                                                    .bg(t.accent_blue)
-                                                    .text_size(px(11.5))
-                                                    .font_weight(FontWeight::SEMIBOLD)
-                                                    .text_color(rgb(0xFFFFFF))
-                                                    .cursor_pointer()
-                                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                                        this.play_local_path(&out_path_play, cx);
-                                                    }))
-                                                    .child("▶ 播放"),
-                                            )
-                                            .child(
-                                                div()
-                                                    .id(SharedString::from(format!(
-                                                        "dl-reveal-{job_id}"
-                                                    )))
-                                                    .px(px(10.0))
-                                                    .py(px(6.0))
-                                                    .rounded(px(9.0))
-                                                    .bg(t.bg_elevated)
-                                                    .text_size(px(11.5))
-                                                    .text_color(t.text_secondary)
-                                                    .cursor_pointer()
-                                                    .on_click(cx.listener(move |this, _, _, _| {
-                                                        this.open_folder_in_explorer(
-                                                            &out_path_dir,
-                                                            true,
-                                                        );
-                                                    }))
-                                                    .child("定位"),
-                                            )
+                                            row.child(miuix_button(
+                                                SharedString::from(format!("dl-play-{job_id}")),
+                                                Some(MiuixIcon::Play),
+                                                "播放",
+                                                MiuixSize::Sm,
+                                                MiuixTone::Primary,
+                                                t,
+                                                cx.listener(move |this, _, _, cx| {
+                                                    this.play_local_path(&out_path_play, cx);
+                                                }),
+                                            ))
+                                            .child(miuix_button(
+                                                SharedString::from(format!("dl-reveal-{job_id}")),
+                                                Some(MiuixIcon::Folder),
+                                                "定位",
+                                                MiuixSize::Sm,
+                                                MiuixTone::Secondary,
+                                                t,
+                                                cx.listener(move |this, _, _, _| {
+                                                    this.open_folder_in_explorer(
+                                                        &out_path_dir,
+                                                        true,
+                                                    );
+                                                }),
+                                            ))
                                         })
                                         .when(is_running, |row| {
                                             row.child(
@@ -461,37 +423,28 @@ pub fn render_download_page(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl In
                                 .flex()
                                 .items_center()
                                 .gap(px(8.0))
-                                .child(
-                                    div()
-                                        .id(SharedString::from(format!("local-play-{i}")))
-                                        .px(px(12.0))
-                                        .py(px(6.0))
-                                        .rounded(px(9.0))
-                                        .bg(t.accent_blue)
-                                        .text_size(px(12.0))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(rgb(0xFFFFFF))
-                                        .cursor_pointer()
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.play_local_path(&play_p, cx);
-                                        }))
-                                        .child("▶ 立即播放"),
-                                )
-                                .child(
-                                    div()
-                                        .id(SharedString::from(format!("local-open-{i}")))
-                                        .px(px(10.0))
-                                        .py(px(6.0))
-                                        .rounded(px(9.0))
-                                        .bg(t.bg_elevated)
-                                        .text_size(px(12.0))
-                                        .text_color(t.text_secondary)
-                                        .cursor_pointer()
-                                        .on_click(cx.listener(move |this, _, _, _| {
-                                            this.open_folder_in_explorer(&reveal_p, true);
-                                        }))
-                                        .child("📂 定位"),
-                                ),
+                                .child(miuix_button(
+                                    SharedString::from(format!("local-play-{i}")),
+                                    Some(MiuixIcon::Play),
+                                    "立即播放",
+                                    MiuixSize::Sm,
+                                    MiuixTone::Primary,
+                                    t,
+                                    cx.listener(move |this, _, _, cx| {
+                                        this.play_local_path(&play_p, cx);
+                                    }),
+                                ))
+                                .child(miuix_button(
+                                    SharedString::from(format!("local-open-{i}")),
+                                    Some(MiuixIcon::Folder),
+                                    "定位",
+                                    MiuixSize::Sm,
+                                    MiuixTone::Secondary,
+                                    t,
+                                    cx.listener(move |this, _, _, _| {
+                                        this.open_folder_in_explorer(&reveal_p, true);
+                                    }),
+                                )),
                         )
                 })),
         )
