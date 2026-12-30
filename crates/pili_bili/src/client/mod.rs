@@ -96,8 +96,23 @@ impl BiliClient {
             .join("; ")
     }
 
+    fn guest_cookie_header(&self) -> String {
+        let s = self.state.lock();
+        s.cookies
+            .iter()
+            .filter(|(k, _)| matches!(k.as_str(), "buvid3" | "buvid4" | "b_nut"))
+            .map(|(k, v)| format!("{k}={v}"))
+            .collect::<Vec<_>>()
+            .join("; ")
+    }
+
     pub fn is_logged_in_cached(&self) -> bool {
-        self.state.lock().cookies.contains_key("SESSDATA")
+        self.state
+            .lock()
+            .cookies
+            .get("SESSDATA")
+            .map(|v| !v.trim().is_empty())
+            .unwrap_or(false)
     }
 
     pub fn buvid3(&self) -> Option<String> {
@@ -163,8 +178,15 @@ impl BiliClient {
     }
 
     async fn ensure_spi_buvid(&self) {
+        let now_sec = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs().to_string())
+            .unwrap_or_else(|_| "1735500000".into());
         {
-            let s = self.state.lock();
+            let mut s = self.state.lock();
+            if !s.cookies.contains_key("b_nut") {
+                s.cookies.insert("b_nut".into(), now_sec.clone());
+            }
             if s.spi_ready || (s.cookies.contains_key("buvid3") && s.cookies.contains_key("buvid4"))
             {
                 return;
@@ -185,6 +207,7 @@ impl BiliClient {
                     if let Some(b4) = v["data"]["b_4"].as_str() {
                         s.cookies.insert("buvid4".into(), b4.to_string());
                     }
+                    s.cookies.entry("b_nut".into()).or_insert(now_sec);
                     s.spi_ready = true;
                 }
             }
@@ -195,6 +218,23 @@ impl BiliClient {
     async fn get_json(&self, url: &str) -> Result<Value, String> {
         self.ensure_spi_buvid().await;
         let cookie = self.cookie_header();
+        let mut req = self.http.get(url);
+        if !cookie.is_empty() {
+            req = req.header(COOKIE, cookie);
+        }
+        let resp = req.send().await.map_err(|e| format!("网络请求失败: {e}"))?;
+        let status = resp.status();
+        if !status.is_success() {
+            return Err(format!("HTTP 错误 {}", status.as_u16()));
+        }
+        resp.json::<Value>()
+            .await
+            .map_err(|e| format!("JSON 解析失败: {e}"))
+    }
+
+    async fn get_json_guest(&self, url: &str) -> Result<Value, String> {
+        self.ensure_spi_buvid().await;
+        let cookie = self.guest_cookie_header();
         let mut req = self.http.get(url);
         if !cookie.is_empty() {
             req = req.header(COOKIE, cookie);
@@ -234,11 +274,26 @@ impl BiliClient {
         Ok(key)
     }
 
-    async fn get_wbi_json(&self, base_url: &str, params: &[(String, String)]) -> Result<Value, String> {
+    pub(super) async fn get_wbi_json(
+        &self,
+        base_url: &str,
+        params: &[(String, String)],
+    ) -> Result<Value, String> {
         let key = self.ensure_mixin_key().await?;
         let qs = sign_wbi_query(params, &key);
         let full = format!("{base_url}?{qs}");
         self.get_json(&full).await
+    }
+
+    pub(super) async fn get_wbi_json_guest(
+        &self,
+        base_url: &str,
+        params: &[(String, String)],
+    ) -> Result<Value, String> {
+        let key = self.ensure_mixin_key().await?;
+        let qs = sign_wbi_query(params, &key);
+        let full = format!("{base_url}?{qs}");
+        self.get_json_guest(&full).await
     }
 
     // ========================================================================
@@ -262,6 +317,10 @@ impl BiliClient {
                 }
             }
             let is_login = data["isLogin"].as_bool().unwrap_or(false);
+            if !is_login && self.is_logged_in_cached() {
+                // Stale / expired SESSDATA detected: purge auth cookies so playurl uses try_look=1 1080P!
+                self.logout();
+            }
             Ok(UserProfile {
                 is_login,
                 mid: data["mid"].as_u64().unwrap_or(0),
@@ -586,134 +645,67 @@ impl BiliClient {
     }
 
     pub fn fetch_playurl(&self, bvid: &str, cid: u64, qn: u32) -> Result<PlayUrlData, String> {
+        let req_qn = qn.max(80);
         self.rt.block_on(async {
-            let mut params = vec![
-                ("bvid".into(), bvid.to_string()),
-                ("cid".into(), cid.to_string()),
-                ("qn".into(), qn.to_string()),
-                ("fnval".into(), "4048".into()),
-                ("fourk".into(), "1".into()),
-                ("fnver".into(), "0".into()),
-                ("voice_balance".into(), "1".into()),
-                ("gaia_source".into(), "pre-load".into()),
-                ("web_location".into(), "1315873".into()),
-            ];
-            if !self.is_logged_in_cached() {
-                params.push(("try_look".into(), "1".into()));
-            }
-            let v = self
-                .get_wbi_json("https://api.bilibili.com/x/player/wbi/playurl", &params)
-                .await?;
+            let logged_in = self.is_logged_in_cached();
+            let build_params = |try_look: bool| -> Vec<(String, String)> {
+                let mut p = vec![
+                    ("bvid".into(), bvid.to_string()),
+                    ("cid".into(), cid.to_string()),
+                    ("qn".into(), req_qn.to_string()),
+                    ("fnval".into(), "4048".into()),
+                    ("fourk".into(), "1".into()),
+                    ("fnver".into(), "0".into()),
+                    ("voice_balance".into(), "1".into()),
+                ];
+                append_gaia_dm_img_params(&mut p);
+                if try_look {
+                    p.push(("try_look".into(), "1".into()));
+                }
+                p
+            };
+
+            let primary_params = build_params(!logged_in);
+            let v = if logged_in {
+                self.get_wbi_json("https://api.bilibili.com/x/player/wbi/playurl", &primary_params)
+                    .await?
+            } else {
+                self.get_wbi_json_guest(
+                    "https://api.bilibili.com/x/player/wbi/playurl",
+                    &primary_params,
+                )
+                .await?
+            };
             if v["code"].as_i64() != Some(0) {
                 return Err(v["message"].as_str().unwrap_or("获取播放地址失败").to_string());
             }
-            let d = &v["data"];
-            let quality = d["quality"].as_u64().unwrap_or(qn as u64) as u32;
+            let mut parsed = parse_playurl_node(&v["data"], req_qn);
 
-            let mut videos = Vec::new();
-            if let Some(arr) = d["dash"]["video"].as_array() {
-                for item in arr {
-                    let urls = collect_urls(item);
-                    if urls.is_empty() {
-                        continue;
-                    }
-                    let id = item["id"].as_u64().unwrap_or(0) as u32;
-                    let codec_raw = item["codecs"].as_str().unwrap_or("");
-                    let codec = if codec_raw.starts_with("av01") {
-                        "AV1"
-                    } else if codec_raw.starts_with("hev") || codec_raw.starts_with("hvc") {
-                        "HEVC"
-                    } else {
-                        "AVC"
-                    }
-                    .to_string();
-                    videos.push(DashStream {
-                        id,
-                        label: format!("{} {}", quality_label(id), codec),
-                        codec,
-                        bandwidth: item["bandwidth"].as_u64().unwrap_or(0),
-                        width: item["width"].as_u64().unwrap_or(0) as u32,
-                        height: item["height"].as_u64().unwrap_or(0) as u32,
-                        fps: item["frameRate"].as_str().unwrap_or("30").to_string(),
-                        urls,
-                    });
-                }
-            }
-            // Sort highest quality first, preferring HEVC/AV1 over AVC at same id
-            videos.sort_by(|a, b| {
-                b.id.cmp(&a.id)
-                    .then_with(|| codec_rank(&b.codec).cmp(&codec_rank(&a.codec)))
-                    .then_with(|| b.bandwidth.cmp(&a.bandwidth))
-            });
-
-            let mut audios = Vec::new();
-            // Include Hi-Res / Dolby if available, then standard dash audio
-            if let Some(flac_audio) = d["dash"]["flac"]["audio"].as_object() {
-                let item = Value::Object(flac_audio.clone());
-                let urls = collect_urls(&item);
-                if !urls.is_empty() {
-                    audios.push(DashStream {
-                        id: item["id"].as_u64().unwrap_or(30251) as u32,
-                        label: "Hi-Res 无损".into(),
-                        codec: "FLAC".into(),
-                        bandwidth: item["bandwidth"].as_u64().unwrap_or(0),
-                        width: 0,
-                        height: 0,
-                        fps: String::new(),
-                        urls,
-                    });
-                }
-            }
-            if let Some(arr) = d["dash"]["audio"].as_array() {
-                for item in arr {
-                    let urls = collect_urls(item);
-                    if urls.is_empty() {
-                        continue;
-                    }
-                    let id = item["id"].as_u64().unwrap_or(30280) as u32;
-                    audios.push(DashStream {
-                        id,
-                        label: format!("{}k AAC", item["bandwidth"].as_u64().unwrap_or(128000) / 1000),
-                        codec: "AAC".into(),
-                        bandwidth: item["bandwidth"].as_u64().unwrap_or(0),
-                        width: 0,
-                        height: 0,
-                        fps: String::new(),
-                        urls,
-                    });
-                }
-            }
-            audios.sort_by(|a, b| b.bandwidth.cmp(&a.bandwidth));
-
-            let mut durl_fallback = Vec::new();
-            if let Some(arr) = d["durl"].as_array() {
-                if let Some(first) = arr.first() {
-                    if let Some(u) = first["url"].as_str() {
-                        durl_fallback.push(u.to_string());
+            // Safety fallback: if a stale/throttled cookie capped unlocked streams to <=480P (32)
+            // while the video itself offers >=720P/1080P (64/80), retry once with guest try_look=1!
+            let max_unlocked = parsed.videos.iter().map(|s| s.id).max().unwrap_or(0);
+            let max_offered = parsed.accept_quality.iter().copied().max().unwrap_or(0);
+            if logged_in && max_unlocked <= 32 && max_offered >= 64 {
+                let guest_params = build_params(true);
+                if let Ok(gv) = self
+                    .get_wbi_json_guest(
+                        "https://api.bilibili.com/x/player/wbi/playurl",
+                        &guest_params,
+                    )
+                    .await
+                {
+                    if gv["code"].as_i64() == Some(0) {
+                        let guest_parsed = parse_playurl_node(&gv["data"], req_qn);
+                        let guest_max =
+                            guest_parsed.videos.iter().map(|s| s.id).max().unwrap_or(0);
+                        if guest_max > max_unlocked {
+                            parsed = guest_parsed;
+                        }
                     }
                 }
             }
 
-            let volume = d["volume"].as_object().map(|vo| VolumeMeta {
-                measured_i: vo.get("measured_i").and_then(|x| x.as_f64()).unwrap_or(0.0),
-                measured_lra: vo.get("measured_lra").and_then(|x| x.as_f64()).unwrap_or(0.0),
-                measured_tp: vo.get("measured_tp").and_then(|x| x.as_f64()).unwrap_or(0.0),
-                measured_threshold: vo
-                    .get("measured_threshold")
-                    .and_then(|x| x.as_f64())
-                    .unwrap_or(0.0),
-                target_offset: vo.get("target_offset").and_then(|x| x.as_f64()).unwrap_or(0.0),
-                target_i: vo.get("target_i").and_then(|x| x.as_f64()).unwrap_or(-16.0),
-                target_tp: vo.get("target_tp").and_then(|x| x.as_f64()).unwrap_or(-1.5),
-            });
-
-            Ok(PlayUrlData {
-                quality,
-                videos,
-                audios,
-                durl_fallback,
-                volume,
-            })
+            Ok(parsed)
         })
     }
 
@@ -957,6 +949,174 @@ pub(super) fn normalize_https(url: &str) -> String {
     }
 }
 
+pub(super) fn append_gaia_dm_img_params(params: &mut Vec<(String, String)>) {
+    params.push(("isGaiaAvoided".into(), "true".into()));
+    params.push(("gaia_source".into(), "pre-load".into()));
+    params.push(("web_location".into(), "1315873".into()));
+    params.push(("dm_img_list".into(), "[]".into()));
+    params.push((
+        "dm_img_str".into(),
+        "V2ViR0wgMS4wIChPcGVuR0wgRVMgMi4wIENocm9taXVtKQ".into(),
+    ));
+    params.push((
+        "dm_cover_img_str".into(),
+        "QU5HTEUgKE5WSURJQSwgTlZJRElBIEdlRm9yY2UgUlRYIDQwNjAgRGlyZWN0M0QxMSB2c181XzAgcHNfNV8wLCBEM0QxMSk".into(),
+    ));
+    params.push((
+        "dm_img_inter".into(),
+        r#"{"ds":[],"wh":[3879,2519,85],"of":[154,308,154]}"#.into(),
+    ));
+}
+
+pub(super) fn parse_playurl_node(d: &Value, fallback_qn: u32) -> PlayUrlData {
+    let quality = d["quality"].as_u64().unwrap_or(fallback_qn as u64) as u32;
+    let accept_quality = d["accept_quality"]
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|x| x.as_u64().map(|n| n as u32))
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let accept_description = d["accept_description"]
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .map(|x| x.as_str().unwrap_or("").to_string())
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+
+    let mut videos = Vec::new();
+    if let Some(arr) = d["dash"]["video"].as_array() {
+        for item in arr {
+            let urls = collect_urls(item);
+            if urls.is_empty() {
+                continue;
+            }
+            let id = item["id"].as_u64().unwrap_or(0) as u32;
+            let codec_raw = item["codecs"].as_str().unwrap_or("");
+            let codec = if codec_raw.starts_with("av01") {
+                "AV1"
+            } else if codec_raw.starts_with("hev") || codec_raw.starts_with("hvc") {
+                "HEVC"
+            } else {
+                "AVC"
+            }
+            .to_string();
+            let fps_raw = item["frameRate"]
+                .as_str()
+                .or_else(|| item["frame_rate"].as_str())
+                .unwrap_or("30");
+            videos.push(DashStream {
+                id,
+                label: format!("{} {}", quality_label(id), codec),
+                codec,
+                bandwidth: item["bandwidth"].as_u64().unwrap_or(0),
+                width: item["width"].as_u64().unwrap_or(0) as u32,
+                height: item["height"].as_u64().unwrap_or(0) as u32,
+                fps: fps_raw.to_string(),
+                urls,
+            });
+        }
+    }
+    videos.sort_by(|a, b| {
+        b.id.cmp(&a.id)
+            .then_with(|| codec_rank(&b.codec).cmp(&codec_rank(&a.codec)))
+            .then_with(|| b.bandwidth.cmp(&a.bandwidth))
+    });
+
+    let mut audios = Vec::new();
+    if let Some(flac_audio) = d["dash"]["flac"]["audio"].as_object() {
+        let item = Value::Object(flac_audio.clone());
+        let urls = collect_urls(&item);
+        if !urls.is_empty() {
+            audios.push(DashStream {
+                id: item["id"].as_u64().unwrap_or(30251) as u32,
+                label: "Hi-Res 无损".into(),
+                codec: "FLAC".into(),
+                bandwidth: item["bandwidth"].as_u64().unwrap_or(0),
+                width: 0,
+                height: 0,
+                fps: String::new(),
+                urls,
+            });
+        }
+    }
+    if let Some(dolby_arr) = d["dash"]["dolby"]["audio"].as_array() {
+        for item in dolby_arr {
+            let urls = collect_urls(item);
+            if !urls.is_empty() {
+                audios.push(DashStream {
+                    id: item["id"].as_u64().unwrap_or(30250) as u32,
+                    label: "杜比全景声".into(),
+                    codec: "EAC3".into(),
+                    bandwidth: item["bandwidth"].as_u64().unwrap_or(0),
+                    width: 0,
+                    height: 0,
+                    fps: String::new(),
+                    urls,
+                });
+            }
+        }
+    }
+    if let Some(arr) = d["dash"]["audio"].as_array() {
+        for item in arr {
+            let urls = collect_urls(item);
+            if urls.is_empty() {
+                continue;
+            }
+            let id = item["id"].as_u64().unwrap_or(30280) as u32;
+            audios.push(DashStream {
+                id,
+                label: format!("{}k AAC", item["bandwidth"].as_u64().unwrap_or(128000) / 1000),
+                codec: "AAC".into(),
+                bandwidth: item["bandwidth"].as_u64().unwrap_or(0),
+                width: 0,
+                height: 0,
+                fps: String::new(),
+                urls,
+            });
+        }
+    }
+    audios.sort_by(|a, b| b.bandwidth.cmp(&a.bandwidth));
+
+    let mut durl_fallback = Vec::new();
+    if let Some(arr) = d["durl"].as_array().or_else(|| d["durls"].as_array()) {
+        if let Some(first) = arr.first() {
+            if let Some(u) = first["url"]
+                .as_str()
+                .or_else(|| first["durl"][0]["url"].as_str())
+            {
+                durl_fallback.push(u.to_string());
+            }
+        }
+    }
+
+    let volume = d["volume"].as_object().map(|vo| VolumeMeta {
+        measured_i: vo.get("measured_i").and_then(|x| x.as_f64()).unwrap_or(0.0),
+        measured_lra: vo.get("measured_lra").and_then(|x| x.as_f64()).unwrap_or(0.0),
+        measured_tp: vo.get("measured_tp").and_then(|x| x.as_f64()).unwrap_or(0.0),
+        measured_threshold: vo
+            .get("measured_threshold")
+            .and_then(|x| x.as_f64())
+            .unwrap_or(0.0),
+        target_offset: vo.get("target_offset").and_then(|x| x.as_f64()).unwrap_or(0.0),
+        target_i: vo.get("target_i").and_then(|x| x.as_f64()).unwrap_or(-16.0),
+        target_tp: vo.get("target_tp").and_then(|x| x.as_f64()).unwrap_or(-1.5),
+    });
+
+    PlayUrlData {
+        quality,
+        accept_quality,
+        accept_description,
+        videos,
+        audios,
+        durl_fallback,
+        volume,
+    }
+}
+
 fn collect_urls(item: &Value) -> Vec<String> {
     let mut urls = Vec::new();
     for key in ["baseUrl", "base_url"] {
@@ -1121,6 +1281,50 @@ mod tests {
         assert_eq!(list[0].text, "前方高能！");
         assert!((list[0].time_sec - 12.5).abs() < 0.01);
         assert_eq!(list[1].color_rgb, 0xFF0000);
+    }
+
+    #[test]
+    fn test_gaia_params_present() {
+        let mut p = Vec::new();
+        append_gaia_dm_img_params(&mut p);
+        assert!(p.iter().any(|(k, v)| k == "isGaiaAvoided" && v == "true"));
+        assert!(p.iter().any(|(k, _)| k == "dm_img_str"));
+        assert!(p.iter().any(|(k, _)| k == "dm_cover_img_str"));
+        assert!(p.iter().any(|(k, _)| k == "dm_img_inter"));
+    }
+
+    #[test]
+    #[ignore]
+    fn test_live_playurl_1080p_unlock() {
+        let client = BiliClient::new().expect("client init");
+        let popular = client.fetch_popular(1).expect("popular");
+        assert!(!popular.is_empty());
+        let target = popular
+            .iter()
+            .find(|v| v.cid > 0)
+            .unwrap_or(&popular[0]);
+        let cid = if target.cid > 0 {
+            target.cid
+        } else {
+            client.fetch_video_detail(&target.bvid).expect("detail").cid
+        };
+        let play = client
+            .fetch_playurl(&target.bvid, cid, 120)
+            .expect("playurl");
+        let max_id = play.videos.iter().map(|v| v.id).max().unwrap_or(0);
+        let max_h = play.videos.iter().map(|v| v.height).max().unwrap_or(0);
+        println!(
+            "LIVE PLAYURL VERIFY: bvid={} max_qn={} max_height={} tiers={:?}",
+            target.bvid,
+            max_id,
+            max_h,
+            play.quality_tiers()
+        );
+        // Must unlock >= 64/80 (720P/1080P HD) instead of getting stuck at 32 (480P)!
+        assert!(
+            max_id >= 64,
+            "Expected >=720P/1080P unlocked stream, got max_id={max_id}"
+        );
     }
 
     #[test]
