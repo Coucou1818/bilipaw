@@ -751,7 +751,7 @@ pub fn render_player_page(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl Into
                                                         cx.stop_propagation();
                                                         let (bar_x, bar_w) =
                                                             *this.seek_bar_bounds.lock();
-                                                         let x: f32 = ev.position.x.into();
+                                                        let x: f32 = ev.position.x.into();
                                                         let ratio = ((x - bar_x) / bar_w.max(1.0))
                                                             .clamp(0.0, 1.0);
                                                         this.seek_ratio(ratio as f64, cx);
