@@ -1490,3 +1490,4 @@ fn render_media_info_tab(app: &PiliApp) -> impl IntoElement {
                 )
         }))
 }
+
