@@ -2,6 +2,7 @@ use gpui::prelude::FluentBuilder;
 use gpui::*;
 use pili_bili::{format_count, DynamicTab, DynamicUpItem};
 
+use crate::components::icons::{miuix_icon, MiuixIcon};
 use crate::components::miuix::{glass_pill, miuix_card};
 use crate::state::PiliApp;
 use crate::theme::{MiuixTheme, UpPanelPosition};
@@ -207,21 +208,25 @@ fn render_dynamic_header(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl IntoE
                             d.child(
                                 div()
                                     .id("btn-dynamic-all")
+                                    .h(px(24.0))
                                     .px(px(9.0))
-                                    .py(px(2.0))
                                     .rounded(px(8.0))
-                                    .bg(t.accent_blue_soft)
+                                    .bg(t.nav_active_bg)
                                     .border_1()
-                                    .border_color(t.accent_blue)
-                                    .hover(|s| s.bg(t.accent_blue).text_color(rgb(0xFFFFFF)))
+                                    .border_color(t.accent_blue.opacity(0.4))
+                                    .hover(|s| s.opacity(0.86))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.0))
                                     .text_size(px(11.0))
                                     .font_weight(FontWeight::MEDIUM)
-                                    .text_color(t.accent_blue)
+                                    .text_color(t.nav_active_fg)
                                     .cursor_pointer()
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.select_dynamic_up(None, cx);
                                     }))
-                                    .child("← 全部关注"),
+                                    .child(miuix_icon(MiuixIcon::ArrowLeft, 11.5, t.nav_active_fg))
+                                    .child("全部关注"),
                             )
                         }),
                 )
@@ -256,32 +261,33 @@ fn render_dynamic_header(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl IntoE
                         .border_color(t.border_subtle)
                         .flex()
                         .items_center()
-                        .gap(px(2.0))
+                        .gap(px(3.0))
                         .children(UpPanelPosition::ALL.into_iter().map(|pos| {
                             let active = pos == current_pos;
                             let bg = if active {
-                                t.accent_blue
+                                t.nav_active_bg
                             } else {
                                 Hsla::transparent_black()
                             };
                             let fg = if active {
-                                rgb(0xFFFFFF).into()
+                                t.nav_active_fg
                             } else {
                                 t.text_secondary
                             };
                             div()
                                 .id(SharedString::from(format!("dyn-pos-{}", pos.short_label())))
-                                .h(px(26.0))
-                                .px(px(10.0))
-                                .rounded(px(8.0))
+                                .h(px(28.0))
+                                .px(px(11.0))
+                                .rounded(px(8.5))
                                 .bg(bg)
                                 .hover(move |s| {
                                     if active {
-                                        s.bg(t.accent_blue)
+                                        s
                                     } else {
-                                        s.bg(t.bg_card_hover)
+                                        s.bg(t.bg_card_hover.opacity(0.6))
                                     }
                                 })
+                                .active(|s| s.opacity(0.84))
                                 .flex()
                                 .items_center()
                                 .justify_center()
@@ -302,15 +308,17 @@ fn render_dynamic_header(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl IntoE
                 .child(
                     div()
                         .id("btn-dynamic-refresh")
-                        .h(px(32.0))
-                        .px(px(13.0))
-                        .rounded(px(10.0))
+                        .h(px(34.0))
+                        .px(px(14.0))
+                        .rounded(px(11.0))
                         .bg(t.accent_blue)
-                        .hover(|s| s.opacity(0.9))
+                        .hover(|s| s.opacity(0.92))
+                        .active(|s| s.opacity(0.82))
                         .flex()
                         .items_center()
+                        .gap(px(6.0))
                         .text_size(px(12.0))
-                        .font_weight(FontWeight::MEDIUM)
+                        .font_weight(FontWeight::SEMIBOLD)
                         .text_color(rgb(0xFFFFFF))
                         .cursor_pointer()
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -323,12 +331,21 @@ fn render_dynamic_header(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl IntoE
                                 this.open_login_modal(cx);
                             }
                         }))
+                        .child(miuix_icon(
+                            if !app.user.is_login {
+                                MiuixIcon::QrCode
+                            } else {
+                                MiuixIcon::Refresh
+                            },
+                            13.5,
+                            rgb(0xFFFFFF),
+                        ))
                         .child(if !app.user.is_login {
-                            "🔑 扫码登录"
+                            "扫码登录"
                         } else if app.dynamic_loading {
-                            "↻ 同步中..."
+                            "同步中..."
                         } else {
-                            "↻ 刷新动态"
+                            "刷新动态"
                         }),
                 ),
         )
@@ -960,14 +977,28 @@ fn render_rich_dynamic_list(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl In
                         .child(
                             div()
                                 .flex_shrink_0()
+                                .flex()
+                                .items_center()
+                                .gap(px(10.0))
                                 .font_family(t.font_mono)
                                 .text_size(px(10.5))
                                 .text_color(t.text_muted)
-                                .child(format!(
-                                    "👍 {}  💬 {}",
-                                    format_count(item.likes),
-                                    format_count(item.comments)
-                                )),
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(3.5))
+                                        .child(miuix_icon(MiuixIcon::ThumbUp, 11.5, t.text_muted))
+                                        .child(format_count(item.likes)),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(3.5))
+                                        .child(miuix_icon(MiuixIcon::Comment, 11.5, t.text_muted))
+                                        .child(format_count(item.comments)),
+                                ),
                         ),
                 )
                 // 2. LARGE Full-Width Embedded Video / Bangumi Cover + Title at Bottom!
@@ -1169,10 +1200,18 @@ fn render_rich_dynamic_list(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl In
                                         .child(
                                             div()
                                                 .px(px(4.0))
+                                                .flex()
+                                                .items_center()
+                                                .gap(px(5.0))
                                                 .text_size(px(12.5))
                                                 .font_weight(FontWeight::SEMIBOLD)
                                                 .text_color(t.text_primary)
-                                                .child(format!("▶ {}", ov.title)),
+                                                .child(miuix_icon(
+                                                    MiuixIcon::Play,
+                                                    11.5,
+                                                    t.accent_blue,
+                                                ))
+                                                .child(ov.title),
                                         ),
                                 )
                             })

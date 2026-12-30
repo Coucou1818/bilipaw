@@ -1,6 +1,7 @@
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 
+use crate::components::icons::{miuix_icon, MiuixIcon};
 use crate::components::miuix::miuix_card;
 use crate::state::{format_time, InputTarget, PiliApp};
 
@@ -40,10 +41,14 @@ pub(super) fn render_notes_ai_tab(app: &PiliApp, cx: &mut Context<PiliApp>) -> i
                         .justify_between()
                         .child(
                             div()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.0))
                                 .text_size(px(13.0))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(t.text_primary)
-                                .child("✦ 官方 AI 视频总结"),
+                                .child(miuix_icon(MiuixIcon::Sparkle, 13.5, t.accent_blue))
+                                .child("官方 AI 视频总结"),
                         )
                         .child(
                             div()
@@ -301,10 +306,14 @@ pub(super) fn render_notes_ai_tab(app: &PiliApp, cx: &mut Context<PiliApp>) -> i
                 .gap(px(8.0))
                 .child(
                     div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
                         .text_size(px(13.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(t.text_primary)
-                        .child(format!("✎ 时间戳笔记（{}）", video_notes.len())),
+                        .child(miuix_icon(MiuixIcon::Edit, 13.5, t.accent_blue))
+                        .child(format!("时间戳笔记（{}）", video_notes.len())),
                 )
                 .child(
                     div()
