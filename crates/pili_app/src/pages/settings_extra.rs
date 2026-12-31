@@ -283,7 +283,90 @@ pub fn render_playback_settings(app: &PiliApp, cx: &mut Context<PiliApp>) -> imp
                         this.save_settings();
                         cx.notify();
                     }),
-                )),
+                ))
+                .child(div().w_full().h(px(1.0)).bg(t.border_subtle))
+                .child(switch_row(
+                    "sw-click-pause",
+                    MiuixIcon::Play,
+                    "单击视频画面暂停 / 播放（PiliPlus / BiliPai 规范）",
+                    "支持软渲染与 D3D11 GPU 零拷贝子窗口双模式，弹窗打开时先关闭弹窗不误暂停",
+                    app.anims.switch_val("sw-click-pause", app.click_to_pause),
+                    t,
+                    cx.listener(|this, _, _, cx| {
+                        this.click_to_pause = !this.click_to_pause;
+                        this.anims.set_switch("sw-click-pause", this.click_to_pause);
+                        this.save_settings();
+                        cx.notify();
+                    }),
+                ))
+                .child(div().w_full().h(px(1.0)).bg(t.border_subtle))
+                .child(switch_row(
+                    "sw-dblclick-fs",
+                    MiuixIcon::Fullscreen,
+                    "双击视频画面进入 / 退出全屏",
+                    "自动与单击暂停进行 190ms 手势防抖隔离，双击全屏绝不会误触暂停",
+                    app.anims
+                        .switch_val("sw-dblclick-fs", app.double_click_fullscreen),
+                    t,
+                    cx.listener(|this, _, _, cx| {
+                        this.double_click_fullscreen = !this.double_click_fullscreen;
+                        this.anims
+                            .set_switch("sw-dblclick-fs", this.double_click_fullscreen);
+                        this.save_settings();
+                        cx.notify();
+                    }),
+                ))
+                .child(div().w_full().h(px(1.0)).bg(t.border_subtle))
+                .child(
+                    div()
+                        .py(px(8.0))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(12.0))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.0))
+                                .child(
+                                    div()
+                                        .text_size(px(13.0))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(t.text_primary)
+                                        .child("播放器底栏自动隐藏时间"),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(11.5))
+                                        .text_color(t.text_muted)
+                                        .child("仅在光标真实移动 >= 5px 时唤起控制栏，杜绝静止观影误弹底栏"),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.0))
+                                .children(
+                                    [(2u32, "2 秒"), (3, "3 秒"), (5, "5 秒"), (0, "常驻")]
+                                        .into_iter()
+                                        .map(|(sec, lbl)| {
+                                            pill_chip(
+                                                SharedString::from(format!("ctrl-hide-{sec}")),
+                                                lbl,
+                                                app.controls_auto_hide_secs == sec,
+                                                t,
+                                                cx.listener(move |this, _, _, cx| {
+                                                    this.controls_auto_hide_secs = sec;
+                                                    this.save_settings();
+                                                    cx.notify();
+                                                }),
+                                            )
+                                        }),
+                                ),
+                        ),
+                ),
         )
         // M5-B Windows Native Desktop Integration (Tray, SMTC, Aero Snap)
         .child(
@@ -444,9 +527,7 @@ pub fn render_playback_settings(app: &PiliApp, cx: &mut Context<PiliApp>) -> imp
                         this.anims
                             .set_switch("sw-gpu-dm", this.enable_gpu_danmaku);
                         this.save_settings();
-                        if this.enable_gpu_danmaku {
-                            this.sync_gpu_danmaku_ass();
-                        }
+                        this.sync_gpu_danmaku_ass();
                         cx.notify();
                     }),
                 )),
@@ -475,8 +556,14 @@ pub fn render_danmaku_settings_full(app: &PiliApp, cx: &mut Context<PiliApp>) ->
         (0.45, "45%"),
         (0.65, "65%"),
         (0.80, "80%"),
-        (0.95, "95%"),
+        (0.92, "92%"),
         (1.0, "100%"),
+    ];
+    let stroke_opts: [(f32, &'static str); 4] = [
+        (0.0, "无描边"),
+        (0.8, "极细 0.8"),
+        (1.2, "标准 1.2"),
+        (1.8, "加粗 1.8"),
     ];
     let speed_opts: [(f32, &'static str); 4] = [
         (0.75, "柔和 0.75x"),
@@ -611,6 +698,7 @@ pub fn render_danmaku_settings_full(app: &PiliApp, cx: &mut Context<PiliApp>) ->
                                         t,
                                         cx.listener(move |this, _, _, cx| {
                                             this.danmaku_prefs.opacity = val;
+                                            this.sync_gpu_danmaku_ass();
                                             this.save_settings();
                                             cx.notify();
                                         }),
@@ -618,6 +706,54 @@ pub fn render_danmaku_settings_full(app: &PiliApp, cx: &mut Context<PiliApp>) ->
                                 })),
                         ),
                 )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(7.0))
+                        .child(
+                            div()
+                                .text_size(px(13.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(t.text_primary)
+                                .child("弹幕描边粗细（4K HiDPI 锐利渲染，参考 PiliPlus）"),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .gap(px(8.0))
+                                .children(stroke_opts.into_iter().map(|(val, label)| {
+                                    pill_chip(
+                                        SharedString::from(format!("dm-stroke-{label}")),
+                                        label,
+                                        (p.stroke_width - val).abs() < 0.15,
+                                        t,
+                                        cx.listener(move |this, _, _, cx| {
+                                            this.danmaku_prefs.stroke_width = val;
+                                            this.sync_gpu_danmaku_ass();
+                                            this.save_settings();
+                                            cx.notify();
+                                        }),
+                                    )
+                                })),
+                        ),
+                )
+                .child(switch_row(
+                    "sw-dm-bold",
+                    MiuixIcon::Edit,
+                    "弹幕粗体字重（默认关闭以保持清晰细腻）",
+                    "关闭时采用清爽标准描边字形，彻底告别糊成一团的厚重黑边",
+                    app.anims.switch_val("sw-dm-bold", p.bold),
+                    t,
+                    cx.listener(|this, _, _, cx| {
+                        this.danmaku_prefs.bold = !this.danmaku_prefs.bold;
+                        this.anims.set_switch("sw-dm-bold", this.danmaku_prefs.bold);
+                        this.sync_gpu_danmaku_ass();
+                        this.save_settings();
+                        cx.notify();
+                    }),
+                ))
                 .child(
                     div()
                         .flex()
