@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui::*;
 use image::{Frame, RgbaImage};
@@ -27,12 +27,96 @@ impl PiliApp {
         }
     }
 
+    /// Guards against 0px synthetic Windows/GPUI `WM_MOUSEMOVE` events that would otherwise pop up the
+    /// bottom control bar out of nowhere! Only wakes controls when cursor actually moves >= 5px.
+    pub fn notify_player_mouse_move_at(&mut self, x: f32, y: f32, cx: &mut Context<Self>) {
+        let moved = match self.last_stage_mouse_pos {
+            Some((lx, ly)) => (x - lx).abs() + (y - ly).abs() >= 5.0,
+            None => {
+                self.last_stage_mouse_pos = Some((x, y));
+                return;
+            }
+        };
+        if moved {
+            self.last_stage_mouse_pos = Some((x, y));
+            self.notify_player_mouse_move(cx);
+        }
+    }
+
+    /// Unified single-click handler for BOTH SW mode & D3D11 GPU child HWND mode:
+    /// dismisses popovers first, otherwise toggles play/pause (with 190ms double-click guard if enabled).
+    pub fn on_stage_single_click(&mut self, cx: &mut Context<Self>) {
+        if self.show_audio_popover || self.show_quality_menu {
+            self.show_audio_popover = false;
+            self.show_quality_menu = false;
+            self.anims.audio_popover.set_target(0.0);
+            self.anims.quality_popover.set_target(0.0);
+            cx.notify();
+            return;
+        }
+        if !self.click_to_pause {
+            self.notify_player_mouse_move(cx);
+            return;
+        }
+        if self.double_click_fullscreen {
+            self.pending_stage_click = Some(Instant::now());
+            cx.notify();
+        } else {
+            self.toggle_play_pause_with_osd(cx);
+        }
+    }
+
+    pub fn on_stage_double_click(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pending_stage_click = None;
+        if self.double_click_fullscreen {
+            self.toggle_video_fullscreen(window, cx);
+        } else if self.click_to_pause {
+            self.toggle_play_pause_with_osd(cx);
+        }
+    }
+
+    pub fn toggle_play_pause_with_osd(&mut self, cx: &mut Context<Self>) {
+        let was_playing = self.effective_playing();
+        self.toggle_play_pause(cx);
+        self.show_osd_icon(
+            if was_playing {
+                MiuixIcon::Pause
+            } else {
+                MiuixIcon::Play
+            },
+            if was_playing { "已暂停" } else { "继续播放" },
+            None,
+            cx,
+        );
+    }
+
+    /// Unified Danmaku toggle working identically across SW overlay AND D3D11 GPU `libass` mode!
+    pub fn toggle_danmaku(&mut self, cx: &mut Context<Self>) {
+        let next = !self.show_danmaku;
+        self.show_danmaku = next;
+        self.mpv.set_danmaku_visible(next);
+        if next {
+            self.sync_gpu_danmaku_ass();
+        }
+        self.save_settings();
+        self.show_osd_icon(
+            if next {
+                MiuixIcon::DanmakuOn
+            } else {
+                MiuixIcon::DanmakuOff
+            },
+            if next { "弹幕已开启" } else { "弹幕已关闭" },
+            None,
+            cx,
+        );
+    }
+
     pub fn show_osd(&mut self, text: impl Into<SharedString>, progress: Option<f32>, cx: &mut Context<Self>) {
         self.player_osd = Some(PlayerOsd {
             icon: None,
             text: text.into(),
             progress,
-            ticks: 75, // ~1.25s at 60Hz
+            expires_at: Instant::now() + Duration::from_millis(1250),
         });
         cx.notify();
     }
@@ -48,7 +132,7 @@ impl PiliApp {
             icon: Some(icon),
             text: text.into(),
             progress,
-            ticks: 75,
+            expires_at: Instant::now() + Duration::from_millis(1250),
         });
         cx.notify();
     }
@@ -240,6 +324,7 @@ impl PiliApp {
             self.rust_core.enable_danmaku_mask,
             &self.danmaku_prefs,
         );
+        self.sync_gpu_danmaku_ass();
         self.save_settings();
         cx.notify();
     }
@@ -735,6 +820,9 @@ impl PiliApp {
                         }
                         if app.dynamic_rich_items.is_empty() {
                             app.dynamic_error = Some("当前分类暂无最新动态".into());
+                        } else if !load_more {
+                            app.dynamic_refresh_done_until =
+                                Some(Instant::now() + Duration::from_millis(550));
                         }
                         cx.notify();
                     }
