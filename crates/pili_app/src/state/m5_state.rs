@@ -273,7 +273,11 @@ impl PiliApp {
         .detach();
     }
 
-    pub fn handle_native_commands(&mut self, cx: &mut Context<Self>) {
+    pub fn handle_native_commands_with_window(
+        &mut self,
+        mut window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
         for cmd in win_native::drain_commands() {
             match cmd {
                 NativeCommand::ShowWindow => {
@@ -293,6 +297,40 @@ impl PiliApp {
                 NativeCommand::Next => self.listen_play_next(cx),
                 NativeCommand::Prev => self.listen_play_prev(cx),
                 NativeCommand::OpenListenMode => self.enter_listen_mode(cx),
+                NativeCommand::StageSingleClick => {
+                    if self.route == Route::Player {
+                        self.on_stage_single_click(cx);
+                    }
+                }
+                NativeCommand::StageDoubleClick => {
+                    if self.route == Route::Player {
+                        if let Some(w) = window.as_deref_mut() {
+                            self.on_stage_double_click(w, cx);
+                        }
+                    }
+                }
+                NativeCommand::StageMouseMove => {
+                    if self.route == Route::Player {
+                        self.notify_player_mouse_move(cx);
+                    }
+                }
+                NativeCommand::StageWheelDelta(delta) => {
+                    if self.route == Route::Player {
+                        let step = if delta > 0 { 5.0 } else { -5.0 };
+                        let next = (self.mpv_snap.volume_pct + step).clamp(0.0, 400.0);
+                        self.set_volume_pct(next, cx);
+                        self.show_osd_icon(
+                            if next <= 0.5 {
+                                crate::components::icons::MiuixIcon::VolumeMute
+                            } else {
+                                crate::components::icons::MiuixIcon::VolumeHigh
+                            },
+                            format!("音量 {:.0}%", next),
+                            Some((next / 400.0) as f32),
+                            cx,
+                        );
+                    }
+                }
                 NativeCommand::QuitApp => {
                     win_native::shutdown_tray();
                     self.save_settings();
@@ -791,6 +829,8 @@ impl PiliApp {
                 self.mpv.restart_backend(Some(child_hwnd));
                 let shaders = resolve_glsl_shaders(&self.anime4k_preset);
                 self.mpv.set_glsl_shaders(shaders);
+                self.mpv.set_danmaku_visible(self.show_danmaku);
+                self.sync_gpu_danmaku_ass();
                 self.show_toast("已切换为 D3D11 零拷贝 GPU 渲染模式（支持 Anime4K 超分）", cx);
             } else {
                 self.enable_gpu_hwnd = false;
@@ -823,22 +863,25 @@ impl PiliApp {
 
     pub fn sync_gpu_danmaku_ass(&mut self) {
         if !self.enable_gpu_hwnd || !self.enable_gpu_danmaku || !self.show_danmaku {
+            self.mpv.set_danmaku_ass(None);
             return;
         }
-        if self.danmaku_entries.is_empty() {
+        if self.scheduled_danmaku.is_empty() {
+            self.mpv.set_danmaku_ass(None);
             return;
         }
-        if let Ok(path) = write_danmaku_ass(
-            &self.danmaku_entries,
-            self.danmaku_prefs.opacity,
-            self.danmaku_prefs.font_scale,
-        ) {
-            self.mpv.add_subtitle(path.to_string_lossy().into_owned());
+        if let Ok(path) = write_danmaku_ass(&self.scheduled_danmaku, &self.danmaku_prefs) {
+            self.mpv.set_danmaku_visible(true);
+            self.mpv
+                .set_danmaku_ass(Some(path.to_string_lossy().into_owned()));
         }
     }
 
     pub fn run_pause_frame_ocr(&mut self, cx: &mut Context<Self>) {
-        if let Some((w, h, bgra)) = self.last_frame_bgra.clone() {
+        if let Some(frame) = self.mpv.latest_ocr_frame() {
+            let w = frame.width;
+            let h = frame.height;
+            let bgra = frame.bgra.clone();
             self.show_toast("正在调用 Windows OCR 识别当前画面文字...", cx);
             cx.spawn(async move |this: WeakEntity<PiliApp>, cx: &mut AsyncApp| {
                 let res = cx

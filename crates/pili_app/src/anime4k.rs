@@ -2,8 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use pili_bili::DanmakuEntry;
-
+use crate::danmaku::{DanmakuPrefs, ScheduledDanmaku};
 use crate::theme::storage_dir;
 
 /// Locates bundled `assets/anime4k/` directory across portable dist, cargo run, and cwd.
@@ -71,69 +70,77 @@ pub fn resolve_glsl_shaders(preset: &str) -> String {
         .join(";")
 }
 
-/// Generates a crisp GPU-ready `.ass` danmaku subtitle file for `libmpv` `libass` rendering in zero-copy `HWND` mode.
-pub fn write_danmaku_ass(entries: &[DanmakuEntry], opacity: f32, font_scale: f32) -> Result<PathBuf, String> {
-    let alpha = ((1.0 - opacity.clamp(0.15, 1.0)) * 255.0).round() as u8;
-    let font_size = (34.0 * font_scale.clamp(0.7, 1.5)).round() as u32;
+/// Generates an ultra-crisp 4K HiDPI (`PlayResX: 3840, PlayResY: 2160`) GPU `.ass` danmaku file
+/// directly from collision-free, Pakku-merged & user-filtered `ScheduledDanmaku` (1:1 parity with PiliPlus/BiliPai).
+pub fn write_danmaku_ass(
+    scheduled: &[ScheduledDanmaku],
+    prefs: &DanmakuPrefs,
+) -> Result<PathBuf, String> {
+    let alpha = ((1.0 - prefs.opacity.clamp(0.15, 1.0)) * 255.0).round() as u8;
+    let outline_alpha = (alpha as u16 + 32).min(245) as u8;
+    let font_scale = prefs.font_scale.clamp(0.65, 1.6);
+    // Crisp 4K PlayRes: 52pt @ 2160p == 26px @ 1080p, sharp thin outline with zero fuzzy drop-shadow blur!
+    let font_size = (52.0 * font_scale).round() as u32;
+    let outline = (prefs.stroke_width.clamp(0.0, 2.5) * 2.1).clamp(0.0, 5.2);
+    let bold_flag = if prefs.bold { 1 } else { 0 };
+    let row_pitch = ((font_size as f32) * 1.48).round() as i32;
+
     let mut out = format!(
-        "[Script Info]\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080\nWrapStyle: 2\n\n\
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: 3840\nPlayResY: 2160\nScaledBorderAndShadow: yes\nWrapStyle: 2\n\n\
          [V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
-         Style: Default,Microsoft YaHei UI,{font_size},&H{alpha:02X}FFFFFF,&H00FFFFFF,&H{alpha:02X}000000,&H80000000,1,0,0,0,100,100,0,0,1,2,1,2,10,10,10,1\n\n\
+         Style: Default,Microsoft YaHei UI,{font_size},&H{alpha:02X}FFFFFF,&H00FFFFFF,&H{outline_alpha:02X}000000,&H00000000,{bold_flag},0,0,0,100,100,0,0,1,{outline:.2},0,2,20,20,20,1\n\n\
          [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
     );
 
-    let mut scroll_lanes = [0.0f64; 14];
-    for dm in entries.iter().take(2500) {
+    for dm in scheduled.iter().take(4000) {
         let start = dm.time_sec.max(0.0);
-        let text = dm.text.replace('{', "(").replace('}', ")").replace('\n', " ");
+        let dur = dm.duration_sec.clamp(2.5, 15.0);
+        let end = start + dur;
+        let text = dm
+            .text
+            .replace('\\', "\\\\")
+            .replace('{', "(")
+            .replace('}', ")")
+            .replace('\n', " ");
         if text.trim().is_empty() {
             continue;
         }
-        let r = (dm.color_rgb >> 16) & 0xFF;
-        let g = (dm.color_rgb >> 8) & 0xFF;
-        let b = dm.color_rgb & 0xFF;
+        let col = if dm.color_rgb == 0 { 0xFFFFFF } else { dm.color_rgb };
+        let r = (col >> 16) & 0xFF;
+        let g = (col >> 8) & 0xFF;
+        let b = col & 0xFF;
         let col_tag = format!("\\c&H{b:02X}{g:02X}{r:02X}&");
+        let lane = dm.lane as i32;
+
         match dm.mode {
             5 => {
-                // Top pinned
-                let end = start + 4.5;
+                // Top pinned (exact collision-free lane from scheduler)
+                let y = 78 + lane * row_pitch;
                 out.push_str(&format!(
-                    "Dialogue: 2,{},{},Default,,0,0,0,,{{\\an8{col_tag}}}{text}\n",
+                    "Dialogue: 2,{},{},Default,,0,0,0,,{{\\an8\\pos(1920,{y}){col_tag}}}{text}\n",
                     fmt_ass_time(start),
-                    fmt_ass_time(end)
+                    fmt_ass_time(end),
                 ));
             }
             4 => {
-                // Bottom pinned
-                let end = start + 4.5;
+                // Bottom pinned (above subtitle safe zone)
+                let y = (2030 - lane * row_pitch).max(960);
                 out.push_str(&format!(
-                    "Dialogue: 2,{},{},Default,,0,0,0,,{{\\an2{col_tag}}}{text}\n",
+                    "Dialogue: 2,{},{},Default,,0,0,0,,{{\\an2\\pos(1920,{y}){col_tag}}}{text}\n",
                     fmt_ass_time(start),
-                    fmt_ass_time(end)
+                    fmt_ass_time(end),
                 ));
             }
             _ => {
-                // Scrolling right -> left
-                let dur = 8.5;
-                let end = start + dur;
-                let mut lane = 0usize;
-                for (i, free_at) in scroll_lanes.iter().enumerate() {
-                    if *free_at <= start {
-                        lane = i;
-                        break;
-                    }
-                }
-                scroll_lanes[lane] = start + 1.8;
-                let y = 58 + lane * 44;
-                let approx_w = (text.chars().count() as i32 * 24).max(160);
+                // Crisp scrolling right -> left on collision-free lane honoring prefs.area & prefs.speed!
+                let y = 92 + lane * row_pitch;
+                let approx_w = ((dm.est_width_px * 3.4).round() as i32).max(280);
                 out.push_str(&format!(
-                    "Dialogue: 1,{},{},Default,,0,0,0,,{{\\move({},{},{},{}){col_tag}}}{text}\n",
+                    "Dialogue: 1,{},{},Default,,0,0,0,,{{\\an5\\move({},{y},{},{y}){col_tag}}}{text}\n",
                     fmt_ass_time(start),
                     fmt_ass_time(end),
-                    1920 + approx_w / 2,
-                    y,
+                    3840 + approx_w / 2,
                     -(approx_w / 2),
-                    y
                 ));
             }
         }

@@ -47,17 +47,28 @@ pub fn render_titlebar(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl IntoEle
                         }))
                         .child(
                             div()
-                                .w(px(21.0))
-                                .h(px(21.0))
+                                .w(px(22.0))
+                                .h(px(22.0))
                                 .rounded(px(6.5))
-                                .bg(t.accent_blue)
+                                .bg(linear_gradient(
+                                    135.0,
+                                    linear_color_stop(rgb(0x35A8FF), 0.0),
+                                    linear_color_stop(t.accent_blue, 0.72),
+                                ))
+                                .border_1()
+                                .border_color(rgba(0xFFFFFF2E))
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .text_size(px(11.5))
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(rgb(0xFFFFFF))
-                                .child("B"),
+                                .child(
+                                    canvas(
+                                        |_, _, _| {},
+                                        |bounds, _, window, _| {
+                                            paint_bilipaw_brand_mark(bounds, window);
+                                        },
+                                    )
+                                    .size_full(),
+                                ),
                         )
                         .child(
                             div()
@@ -171,4 +182,34 @@ pub fn render_titlebar(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl IntoEle
                         .child(miuix_icon(MiuixIcon::Close, 13.5, t.text_secondary)),
                 ),
         )
+}
+
+/// Crisp vector BiliPaw paw emblem rendered inside the 22x22px titlebar brand squircle.
+fn paint_bilipaw_brand_mark(bounds: Bounds<Pixels>, window: &mut Window) {
+    let w: f32 = bounds.size.width.into();
+    let h: f32 = bounds.size.height.into();
+    let x0: f32 = bounds.origin.x.into();
+    let y0: f32 = bounds.origin.y.into();
+    let white: Hsla = rgb(0xFFFFFF).into();
+
+    let mut dot = |cx: f32, cy: f32, rx: f32, ry: f32| {
+        window.paint_quad(PaintQuad {
+            bounds: Bounds {
+                origin: point(px(x0 + cx * w - rx * w), px(y0 + cy * h - ry * h)),
+                size: size(px(rx * 2.0 * w), px(ry * 2.0 * h)),
+            },
+            corner_radii: Corners::all(px(rx.max(ry) * w)),
+            background: white.into(),
+            border_widths: Edges::default(),
+            border_color: Hsla::transparent_black(),
+            border_style: BorderStyle::Solid,
+        });
+    };
+    // 4 cute paw toe beans
+    dot(0.27, 0.42, 0.085, 0.105);
+    dot(0.42, 0.30, 0.088, 0.112);
+    dot(0.58, 0.30, 0.088, 0.112);
+    dot(0.73, 0.42, 0.085, 0.105);
+    // Main central paw pad
+    dot(0.50, 0.64, 0.23, 0.18);
 }

@@ -87,14 +87,15 @@ impl FolmeSpring {
         (self.value - self.target).abs() < 0.0015 && self.velocity.abs() < 0.004
     }
 
-    /// Advances the spring by `dt_sec` using stable 4ms substeps. Returns `true` if still animating.
+    /// Advances the spring by `dt_sec` using stable <=4ms substeps (native 60Hz/120Hz/240Hz/360Hz).
+    /// Returns `true` if still animating.
     pub fn step(&mut self, dt_sec: f32) -> bool {
         if self.is_settled() {
             self.value = self.target;
             self.velocity = 0.0;
             return false;
         }
-        let dt = dt_sec.clamp(0.001, 0.05);
+        let dt = dt_sec.clamp(0.0005, 0.05);
         let omega = TAU / self.response;
         let stiffness = omega * omega;
         let damp = 2.0 * self.damping * omega;

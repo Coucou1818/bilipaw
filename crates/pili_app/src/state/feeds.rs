@@ -1,23 +1,31 @@
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use gpui::*;
-use pili_bili::{extract_bvid, DynamicUpItem, FeedVideo, LiveRoomItem};
+use pili_bili::{extract_bvid, DynamicTab, DynamicUpItem, FeedVideo, LiveRoomItem};
 
 use super::{feed_video_to_card, FeedSource, InputTarget, PiliApp, Route};
 
 impl PiliApp {
     // ========================================================================
-    // Live Bilibili Feeds: Recommend / Popular / Dynamic / Bangumi / Search
+    // Live Bilibili Feeds: Infinite Recommend / Popular / Dynamic / Search
     // ========================================================================
 
     pub fn load_home_feed(&mut self, increment_fresh: bool, cx: &mut Context<Self>) {
         if increment_fresh {
             self.fresh_idx = self.fresh_idx.wrapping_add(1).max(1);
         }
+        self.home_feed_generation = self.home_feed_generation.wrapping_add(1);
+        let gen = self.home_feed_generation;
         self.feed_source = FeedSource::Recommend;
         self.feed_loading = true;
+        self.feed_loading_more = false;
+        self.feed_has_more = true;
         self.feed_error = None;
+        self.home_refresh_done_until = None;
+        self.home_smooth_target_y = None;
+        self.home_scroll_handle.set_offset(point(px(0.0), px(0.0)));
         cx.notify();
 
         let bili = Arc::clone(&self.bili);
@@ -28,9 +36,19 @@ impl PiliApp {
                 .spawn(async move { bili.fetch_home_feed(idx) })
                 .await;
             let _ = this.update(cx, |app, cx| {
+                if app.home_feed_generation != gen {
+                    return;
+                }
                 app.feed_loading = false;
                 match res {
-                    Ok(videos) if !videos.is_empty() => app.apply_feed_videos(videos, cx),
+                    Ok(videos) if !videos.is_empty() => {
+                        app.apply_feed_videos(videos, cx);
+                        app.home_refresh_done_until = Some(Instant::now() + Duration::from_millis(550));
+                        // Guarantee desktop 5-column screens always get a full dense initial wall (>=20 cards)!
+                        if app.cards.len() < 20 {
+                            app.load_more_home_feed(cx);
+                        }
+                    }
                     Ok(_) => {
                         app.feed_error = Some("推荐列表为空，请点击「换一批」重试".into());
                         cx.notify();
@@ -45,15 +63,109 @@ impl PiliApp {
         .detach();
     }
 
+    /// Seamless infinite-scroll pagination for Recommend / Popular / Search feeds (PiliPlus & BiliPai style).
+    pub fn load_more_home_feed(&mut self, cx: &mut Context<Self>) {
+        if self.feed_loading || self.feed_loading_more || !self.feed_has_more {
+            return;
+        }
+        let gen = self.home_feed_generation;
+        self.feed_loading_more = true;
+        cx.notify();
+
+        let bili = Arc::clone(&self.bili);
+        let source = self.feed_source.clone();
+        match source {
+            FeedSource::Recommend => {
+                self.fresh_idx = self.fresh_idx.wrapping_add(1).max(1);
+                let idx = self.fresh_idx;
+                cx.spawn(async move |this: WeakEntity<PiliApp>, cx: &mut AsyncApp| {
+                    let res = cx
+                        .background_executor()
+                        .spawn(async move { bili.fetch_home_feed(idx) })
+                        .await;
+                    let _ = this.update(cx, |app, cx| {
+                        if app.home_feed_generation != gen {
+                            return;
+                        }
+                        app.feed_loading_more = false;
+                        if let Ok(videos) = res {
+                            let added = app.append_feed_videos(videos, cx);
+                            if added == 0 {
+                                app.feed_has_more = true;
+                            }
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+            FeedSource::Popular => {
+                self.popular_page = self.popular_page.wrapping_add(1).max(1);
+                let page = self.popular_page;
+                cx.spawn(async move |this: WeakEntity<PiliApp>, cx: &mut AsyncApp| {
+                    let res = cx
+                        .background_executor()
+                        .spawn(async move { bili.fetch_popular(page) })
+                        .await;
+                    let _ = this.update(cx, |app, cx| {
+                        if app.home_feed_generation != gen {
+                            return;
+                        }
+                        app.feed_loading_more = false;
+                        if let Ok(videos) = res {
+                            let added = app.append_feed_videos(videos, cx);
+                            if added == 0 {
+                                app.feed_has_more = false;
+                            }
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+            FeedSource::Search(q) => {
+                self.search_page = self.search_page.wrapping_add(1).max(2);
+                let page = self.search_page;
+                cx.spawn(async move |this: WeakEntity<PiliApp>, cx: &mut AsyncApp| {
+                    let res = cx
+                        .background_executor()
+                        .spawn(async move { bili.search_videos_paged(&q, page) })
+                        .await;
+                    let _ = this.update(cx, |app, cx| {
+                        if app.home_feed_generation != gen {
+                            return;
+                        }
+                        app.feed_loading_more = false;
+                        if let Ok(videos) = res {
+                            let added = app.append_feed_videos(videos, cx);
+                            if added == 0 {
+                                app.feed_has_more = false;
+                            }
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+        }
+    }
+
     pub fn load_popular_feed(&mut self, next_page: bool, cx: &mut Context<Self>) {
         if next_page {
-            self.popular_page = self.popular_page.wrapping_add(1).max(1);
-        } else {
-            self.popular_page = 1;
+            self.load_more_home_feed(cx);
+            return;
         }
+        self.home_feed_generation = self.home_feed_generation.wrapping_add(1);
+        let gen = self.home_feed_generation;
+        self.popular_page = 1;
         self.feed_source = FeedSource::Popular;
         self.feed_loading = true;
+        self.feed_loading_more = false;
+        self.feed_has_more = true;
         self.feed_error = None;
+        self.home_refresh_done_until = None;
+        self.home_smooth_target_y = None;
+        self.home_scroll_handle.set_offset(point(px(0.0), px(0.0)));
         cx.notify();
 
         let bili = Arc::clone(&self.bili);
@@ -64,9 +176,15 @@ impl PiliApp {
                 .spawn(async move { bili.fetch_popular(page) })
                 .await;
             let _ = this.update(cx, |app, cx| {
+                if app.home_feed_generation != gen {
+                    return;
+                }
                 app.feed_loading = false;
                 match res {
-                    Ok(videos) if !videos.is_empty() => app.apply_feed_videos(videos, cx),
+                    Ok(videos) if !videos.is_empty() => {
+                        app.apply_feed_videos(videos, cx);
+                        app.home_refresh_done_until = Some(Instant::now() + Duration::from_millis(550));
+                    }
                     Ok(_) => {
                         app.feed_error = Some("热门榜单为空".into());
                         cx.notify();
@@ -90,6 +208,9 @@ impl PiliApp {
         self.dynamic_loading_more = false;
         self.dynamic_error = None;
         self.dynamic_offset = None;
+        self.dynamic_refresh_done_until = None;
+        self.dynamic_smooth_target_y = None;
+        self.dynamic_scroll_handle.set_offset(point(px(0.0), px(0.0)));
         cx.notify();
 
         // 1. Fetch followed UP portal list + currently live UPs in parallel when needed
@@ -149,6 +270,13 @@ impl PiliApp {
                             } else {
                                 "关注动态暂无最新视频投稿".into()
                             });
+                        } else {
+                            app.dynamic_refresh_done_until =
+                                Some(Instant::now() + Duration::from_millis(550));
+                            // Auto top-up when first dynamic page has < 15 video cards so desktop screen is full!
+                            if app.dynamic_cards.len() < 15 && app.dynamic_offset.is_some() {
+                                app.load_more_dynamic(cx);
+                            }
                         }
                         cx.notify();
                     }
@@ -319,9 +447,16 @@ impl PiliApp {
         self.anims.nav_pill_idx.set_target(0.0);
         self.anims.page_enter.trigger_from(0.0, 1.0);
         self.selected_category = "全部";
+        self.home_feed_generation = self.home_feed_generation.wrapping_add(1);
+        let gen = self.home_feed_generation;
+        self.search_page = 1;
         self.feed_source = FeedSource::Search(query.clone());
         self.feed_loading = true;
+        self.feed_loading_more = false;
+        self.feed_has_more = true;
         self.feed_error = None;
+        self.home_smooth_target_y = None;
+        self.home_scroll_handle.set_offset(point(px(0.0), px(0.0)));
         self.show_toast(format!("正在搜索「{}」...", query), cx);
 
         let bili = Arc::clone(&self.bili);
@@ -329,14 +464,18 @@ impl PiliApp {
             let q = query.clone();
             let res = cx
                 .background_executor()
-                .spawn(async move { bili.search_videos(&q) })
+                .spawn(async move { bili.search_videos_paged(&q, 1) })
                 .await;
             let _ = this.update(cx, |app, cx| {
+                if app.home_feed_generation != gen {
+                    return;
+                }
                 app.feed_loading = false;
                 match res {
                     Ok(videos) if !videos.is_empty() => {
                         let count = videos.len();
                         app.apply_feed_videos(videos, cx);
+                        app.home_refresh_done_until = Some(Instant::now() + Duration::from_millis(500));
                         app.show_toast(format!("找到 {} 条与「{}」相关的视频", count, query), cx);
                     }
                     Ok(_) => {
@@ -386,4 +525,119 @@ impl PiliApp {
         cx.notify();
     }
 
+    pub(super) fn append_feed_videos(&mut self, videos: Vec<FeedVideo>, cx: &mut Context<Self>) -> usize {
+        let existing: HashSet<String> = self.cards.iter().map(|c| c.bvid.clone()).collect();
+        let mut added_urls = Vec::new();
+        let mut hits: Vec<(&'static str, String, String)> = Vec::new();
+        let start_idx = self.cards.len();
+        let mut added = 0usize;
+        for v in videos {
+            if existing.contains(&v.bvid) {
+                continue;
+            }
+            if self.blocked_ups.iter().any(|b| b == &v.up_name) {
+                hits.push(("UP屏蔽", v.title.clone(), format!("UP：{}", v.up_name)));
+                continue;
+            }
+            if let Some(tag) = self
+                .blocked_tags
+                .iter()
+                .find(|kw| !kw.is_empty() && v.title.contains(kw.as_str()))
+            {
+                hits.push(("关键词屏蔽", v.title.clone(), format!("命中：{tag}")));
+                continue;
+            }
+            added_urls.push(v.cover_url.clone());
+            self.cards.push(feed_video_to_card(start_idx + added, v));
+            added += 1;
+        }
+        for (kind, target, reason) in hits {
+            self.record_filter_hit(kind, &target, &reason);
+        }
+        for u in added_urls {
+            self.ensure_image_loaded(&u, Some("@672w_420h_1c.webp"), cx);
+        }
+        added
+    }
+
+    /// Automatically loads the next page when user scrolls within 380px of the bottom of Home or Dynamic!
+    pub fn check_infinite_scroll(&mut self, cx: &mut Context<Self>) {
+        match self.route {
+            Route::Home | Route::Popular => {
+                if self.feed_loading || self.feed_loading_more || !self.feed_has_more {
+                    return;
+                }
+                let max_h: f32 = self.home_scroll_handle.max_offset().height.into();
+                let scrolled: f32 = -f32::from(self.home_scroll_handle.offset().y);
+                if max_h > 80.0 && scrolled >= max_h - 380.0 {
+                    self.load_more_home_feed(cx);
+                }
+            }
+            Route::Dynamic => {
+                if self.dynamic_loading || self.dynamic_loading_more || self.dynamic_offset.is_none() {
+                    return;
+                }
+                let max_h: f32 = self.dynamic_scroll_handle.max_offset().height.into();
+                let scrolled: f32 = -f32::from(self.dynamic_scroll_handle.offset().y);
+                if max_h > 80.0 && scrolled >= max_h - 380.0 {
+                    if self.dynamic_tab == DynamicTab::Video {
+                        self.load_more_dynamic(cx);
+                    } else {
+                        self.load_dynamic_rich(true, cx);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Smooth 240Hz notched mouse-wheel scroll glide + top-overscroll Miuix pull-to-refresh gesture!
+    pub fn handle_feed_wheel(
+        &mut self,
+        is_dynamic: bool,
+        ev: &ScrollWheelEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let dy: f32 = ev.delta.pixel_delta(px(28.0)).y.into();
+        let (handle, target_slot) = if is_dynamic {
+            (&self.dynamic_scroll_handle, &mut self.dynamic_smooth_target_y)
+        } else {
+            (&self.home_scroll_handle, &mut self.home_smooth_target_y)
+        };
+        let cur_y: f32 = handle.offset().y.into();
+        let max_h: f32 = handle.max_offset().height.into();
+
+        // Top overscroll wheel-up triggers HyperOS Miuix refresh spinner!
+        if cur_y >= -1.0 && dy > 42.0 {
+            if is_dynamic {
+                if self.user.is_login && !self.dynamic_loading {
+                    self.load_dynamic_feed(true, cx);
+                    if self.dynamic_tab != DynamicTab::Video {
+                        self.load_dynamic_rich(false, cx);
+                    }
+                }
+            } else if !self.feed_loading {
+                match self.route {
+                    Route::Popular => self.load_popular_feed(false, cx),
+                    Route::Home => {
+                        self.selected_category = "全部";
+                        self.load_home_feed(true, cx);
+                    }
+                    _ => {}
+                }
+            }
+            return;
+        }
+
+        // Apply buttery 240Hz smooth scroll ONLY for discrete mouse wheels (Lines); keep precision touchpads raw!
+        if self.smooth_scroll_240hz && matches!(ev.delta, ScrollDelta::Lines(_)) && max_h > 0.0 {
+            let base = target_slot.unwrap_or(cur_y);
+            let next = (base + dy * 1.18).clamp(-max_h, 0.0);
+            *target_slot = Some(next);
+            cx.stop_propagation();
+            window.request_animation_frame();
+            cx.notify();
+        }
+    }
 }

@@ -3,10 +3,12 @@ use pili_bili::DanmakuEntry;
 use pili_core::danmaku_mask::parse_webmask_segment;
 use pili_core::danmaku_merge::{merge_segment, MergeConfig, MergeInputElem, MergeRequest};
 
-/// Granular user preferences for Bilibili Danmaku rendering & filtering.
+/// Granular user preferences for Bilibili Danmaku rendering & filtering (PiliPlus / BiliPai parity).
 #[derive(Debug, Clone)]
 pub struct DanmakuPrefs {
     pub font_scale: f32,
+    pub stroke_width: f32,
+    pub bold: bool,
     pub opacity: f32,
     pub speed: f32,
     pub area: f32,
@@ -21,7 +23,9 @@ impl Default for DanmakuPrefs {
     fn default() -> Self {
         Self {
             font_scale: 1.0,
-            opacity: 0.95,
+            stroke_width: 1.2,
+            bold: false,
+            opacity: 0.92,
             speed: 1.0,
             area: 0.65,
             show_scroll: true,

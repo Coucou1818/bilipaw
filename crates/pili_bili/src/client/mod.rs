@@ -444,7 +444,7 @@ impl BiliClient {
                 .get_wbi_json(
                     "https://api.bilibili.com/x/web-interface/wbi/index/top/feed/rcmd",
                     &[
-                        ("ps".into(), "16".into()),
+                        ("ps".into(), "30".into()),
                         ("fresh_type".into(), "4".into()),
                         ("fresh_idx".into(), fresh_idx.to_string()),
                         ("fresh_idx_1h".into(), fresh_idx.to_string()),
@@ -507,7 +507,7 @@ impl BiliClient {
     pub fn fetch_popular(&self, page: u32) -> Result<Vec<FeedVideo>, String> {
         self.rt.block_on(async {
             let url = format!(
-                "https://api.bilibili.com/x/web-interface/popular?ps=16&pn={}",
+                "https://api.bilibili.com/x/web-interface/popular?ps=24&pn={}",
                 page.max(1)
             );
             let v = self.get_json(&url).await?;
@@ -548,6 +548,10 @@ impl BiliClient {
     }
 
     pub fn search_videos(&self, keyword: &str) -> Result<Vec<FeedVideo>, String> {
+        self.search_videos_paged(keyword, 1)
+    }
+
+    pub fn search_videos_paged(&self, keyword: &str, page: u32) -> Result<Vec<FeedVideo>, String> {
         self.rt.block_on(async {
             let v = self
                 .get_wbi_json(
@@ -555,8 +559,8 @@ impl BiliClient {
                     &[
                         ("search_type".into(), "video".into()),
                         ("keyword".into(), keyword.to_string()),
-                        ("page".into(), "1".into()),
-                        ("page_size".into(), "20".into()),
+                        ("page".into(), page.max(1).to_string()),
+                        ("page_size".into(), "24".into()),
                     ],
                 )
                 .await?;
