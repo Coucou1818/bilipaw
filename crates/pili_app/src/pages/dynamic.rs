@@ -3,7 +3,9 @@ use gpui::*;
 use pili_bili::{format_count, DynamicTab, DynamicUpItem};
 
 use crate::components::icons::{miuix_icon, MiuixIcon};
-use crate::components::miuix::{glass_pill, miuix_card};
+use crate::components::miuix::{
+    glass_pill, miuix_card, miuix_infinite_spinner, miuix_load_more_footer, miuix_refresh_banner,
+};
 use crate::state::PiliApp;
 use crate::theme::{MiuixTheme, UpPanelPosition};
 
@@ -18,6 +20,13 @@ pub fn render_dynamic_page(
     let cols_top = app.adaptive_grid_cols(window, false);
     let cols_side = app.adaptive_grid_cols(window, true);
 
+    let dyn_refresh_expand = app.anims.dynamic_refresh_banner.value.clamp(0.0, 1.0);
+    let dyn_refresh_label = if app.dynamic_loading {
+        "正在同步最新关注动态..."
+    } else {
+        "动态已同步"
+    };
+
     match pos {
         UpPanelPosition::Top => div()
             .id("dynamic-scroll-top")
@@ -25,12 +34,25 @@ pub fn render_dynamic_page(
             .min_w_0()
             .h_full()
             .overflow_y_scroll()
+            .track_scroll(&app.dynamic_scroll_handle)
+            .on_scroll_wheel(cx.listener(|this, ev: &ScrollWheelEvent, window, cx| {
+                this.handle_feed_wheel(true, ev, window, cx);
+            }))
             .px(px(22.0))
             .pb(px(28.0))
             .pt(px(6.0))
             .flex()
             .flex_col()
             .gap(px(14.0))
+            .when(dyn_refresh_expand > 0.02, |d| {
+                d.child(miuix_refresh_banner(
+                    dyn_refresh_expand,
+                    app.dynamic_loading,
+                    dyn_refresh_label,
+                    app.spinner_phase,
+                    &app.theme,
+                ))
+            })
             .child(render_dynamic_header(app, cx))
             .when(app.user.is_login || !app.dynamic_ups.is_empty(), |d| {
                 d.child(render_up_banner_top(app, cx))
@@ -57,11 +79,24 @@ pub fn render_dynamic_page(
                     .min_w_0()
                     .h_full()
                     .overflow_y_scroll()
+                    .track_scroll(&app.dynamic_scroll_handle)
+                    .on_scroll_wheel(cx.listener(|this, ev: &ScrollWheelEvent, window, cx| {
+                        this.handle_feed_wheel(true, ev, window, cx);
+                    }))
                     .pr(px(6.0))
                     .pb(px(20.0))
                     .flex()
                     .flex_col()
                     .gap(px(14.0))
+                    .when(dyn_refresh_expand > 0.02, |d| {
+                        d.child(miuix_refresh_banner(
+                            dyn_refresh_expand,
+                            app.dynamic_loading,
+                            dyn_refresh_label,
+                            app.spinner_phase,
+                            &app.theme,
+                        ))
+                    })
                     .child(render_dynamic_header(app, cx))
                     .child(render_dynamic_subtabs(app, cx))
                     .child(render_dynamic_feed_body(app, cols_side, cx)),
@@ -85,11 +120,24 @@ pub fn render_dynamic_page(
                     .min_w_0()
                     .h_full()
                     .overflow_y_scroll()
+                    .track_scroll(&app.dynamic_scroll_handle)
+                    .on_scroll_wheel(cx.listener(|this, ev: &ScrollWheelEvent, window, cx| {
+                        this.handle_feed_wheel(true, ev, window, cx);
+                    }))
                     .pr(px(6.0))
                     .pb(px(20.0))
                     .flex()
                     .flex_col()
                     .gap(px(14.0))
+                    .when(dyn_refresh_expand > 0.02, |d| {
+                        d.child(miuix_refresh_banner(
+                            dyn_refresh_expand,
+                            app.dynamic_loading,
+                            dyn_refresh_label,
+                            app.spinner_phase,
+                            &app.theme,
+                        ))
+                    })
                     .child(render_dynamic_header(app, cx))
                     .child(render_dynamic_subtabs(app, cx))
                     .child(render_dynamic_feed_body(app, cols_side, cx)),
@@ -331,15 +379,21 @@ fn render_dynamic_header(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl IntoE
                                 this.open_login_modal(cx);
                             }
                         }))
-                        .child(miuix_icon(
-                            if !app.user.is_login {
-                                MiuixIcon::QrCode
-                            } else {
-                                MiuixIcon::Refresh
-                            },
-                            13.5,
-                            rgb(0xFFFFFF),
-                        ))
+                        .child(if app.user.is_login && app.dynamic_loading {
+                            miuix_infinite_spinner(14.0, rgb(0xFFFFFF), app.spinner_phase)
+                                .into_any_element()
+                        } else {
+                            miuix_icon(
+                                if !app.user.is_login {
+                                    MiuixIcon::QrCode
+                                } else {
+                                    MiuixIcon::Refresh
+                                },
+                                13.5,
+                                rgb(0xFFFFFF),
+                            )
+                            .into_any_element()
+                        })
                         .child(if !app.user.is_login {
                             "扫码登录"
                         } else if app.dynamic_loading {
@@ -844,46 +898,27 @@ fn render_dynamic_feed_body(
                     })),
             )
         })
-        // Load more pagination pill
-        .when(app.dynamic_offset.is_some(), |d| {
-            d.child(
-                div()
-                    .w_full()
-                    .pt(px(4.0))
-                    .flex()
-                    .justify_center()
-                    .child(
-                        div()
-                            .id("btn-dynamic-load-more")
-                            .h(px(38.0))
-                            .px(px(24.0))
-                            .rounded(px(14.0))
-                            .bg(t.bg_card)
-                            .border_1()
-                            .border_color(t.border_subtle)
-                            .hover(|s| s.bg(t.bg_card_hover).border_color(t.accent_blue))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_size(px(12.5))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(t.text_primary)
-                            .cursor_pointer()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if this.dynamic_tab == DynamicTab::Video {
-                                    this.load_more_dynamic(cx);
-                                } else {
-                                    this.load_dynamic_rich(true, cx);
-                                }
-                            }))
-                            .child(if app.dynamic_loading_more {
-                                "↻ 正在加载更多动态..."
-                            } else {
-                                "加载更多动态 ↓"
-                            }),
-                    ),
-            )
-        })
+        // Seamless Infinite-Scroll Footer with Official Miuix Spinning Circle (`圈圈`)
+        .when(
+            !app.dynamic_cards.is_empty() || !app.dynamic_rich_items.is_empty(),
+            |d| {
+                d.child(miuix_load_more_footer(
+                    "btn-dynamic-load-more",
+                    app.dynamic_loading_more,
+                    app.dynamic_offset.is_some(),
+                    "继续加载更多动态",
+                    app.spinner_phase,
+                    t,
+                    cx.listener(|this, _, _, cx| {
+                        if this.dynamic_tab == DynamicTab::Video {
+                            this.load_more_dynamic(cx);
+                        } else {
+                            this.load_dynamic_rich(true, cx);
+                        }
+                    }),
+                ))
+            },
+        )
 }
 
 fn render_rich_dynamic_list(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl IntoElement {
