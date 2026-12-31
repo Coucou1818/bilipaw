@@ -3,7 +3,10 @@ use gpui::*;
 use pili_bili::format_count;
 
 use crate::components::icons::{miuix_icon, MiuixIcon};
-use crate::components::miuix::{glass_pill, miuix_card, miuix_chip};
+use crate::components::miuix::{
+    glass_pill, miuix_card, miuix_chip, miuix_infinite_spinner, miuix_load_more_footer,
+    miuix_refresh_banner,
+};
 use crate::covers::generate_cover;
 use crate::state::{FeedSource, PiliApp, Route};
 
@@ -44,18 +47,44 @@ pub fn render_home_page(
         _ => None,
     };
 
+    let refresh_expand = app.anims.home_refresh_banner.value.clamp(0.0, 1.0);
+    let refresh_label = if app.feed_loading {
+        match app.route {
+            Route::Popular => "正在刷新热门榜单...",
+            Route::Weekly => "正在加载每周必看...",
+            Route::Bangumi => "正在同步番剧榜...",
+            _ => "正在刷新推荐流...",
+        }
+    } else {
+        "刷新完成"
+    };
+
     div()
         .id("home-scroll")
         .flex_1()
         .min_w_0()
         .h_full()
         .overflow_y_scroll()
+        .track_scroll(&app.home_scroll_handle)
+        .on_scroll_wheel(cx.listener(|this, ev: &ScrollWheelEvent, window, cx| {
+            this.handle_feed_wheel(false, ev, window, cx);
+        }))
         .px(px(18.0))
         .pb(px(28.0))
         .pt(px(6.0))
         .flex()
         .flex_col()
         .gap(px(12.0))
+        // Official HyperOS 2 Miuix expandable Pull-to-Refresh header with orbiting circle!
+        .when(refresh_expand > 0.02, |d| {
+            d.child(miuix_refresh_banner(
+                refresh_expand,
+                app.feed_loading,
+                refresh_label,
+                app.spinner_phase,
+                t,
+            ))
+        })
         // Dismissible BiliPai-style login tip banner
         .when(show_login_banner, |d| {
             d.child(
@@ -301,22 +330,57 @@ pub fn render_home_page(
                             .flex()
                             .items_center()
                             .gap(px(6.0))
-                            .child(miuix_chip(
-                                "btn-refresh-feed",
-                                Some(MiuixIcon::Refresh),
-                                if app.feed_loading { "加载中" } else { "换一批" },
-                                false,
-                                false,
-                                t,
-                                cx.listener(|this, _, _, cx| {
-                                    if this.route == Route::Popular {
-                                        this.load_popular_feed(true, cx);
+                            .child(
+                                div()
+                                    .id("btn-refresh-feed")
+                                    .h(px(30.0))
+                                    .px(px(12.0))
+                                    .rounded(px(10.0))
+                                    .bg(if app.feed_loading {
+                                        t.nav_active_bg
                                     } else {
-                                        this.selected_category = "全部";
-                                        this.load_home_feed(true, cx);
-                                    }
-                                }),
-                            ))
+                                        t.bg_card
+                                    })
+                                    .border_1()
+                                    .border_color(if app.feed_loading {
+                                        t.accent_blue.opacity(0.35)
+                                    } else {
+                                        t.border_subtle
+                                    })
+                                    .hover(|s| s.bg(t.bg_card_hover))
+                                    .active(|s| s.opacity(0.84))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .text_size(px(12.0))
+                                    .font_weight(if app.feed_loading {
+                                        FontWeight::SEMIBOLD
+                                    } else {
+                                        FontWeight::NORMAL
+                                    })
+                                    .text_color(if app.feed_loading {
+                                        t.nav_active_fg
+                                    } else {
+                                        t.text_secondary
+                                    })
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        if this.route == Route::Popular {
+                                            this.load_popular_feed(false, cx);
+                                        } else {
+                                            this.selected_category = "全部";
+                                            this.load_home_feed(true, cx);
+                                        }
+                                    }))
+                                    .child(if app.feed_loading {
+                                        miuix_infinite_spinner(14.0, t.accent_blue, app.spinner_phase)
+                                            .into_any_element()
+                                    } else {
+                                        miuix_icon(MiuixIcon::Refresh, 13.0, t.text_secondary)
+                                            .into_any_element()
+                                    })
+                                    .child(if app.feed_loading { "刷新中" } else { "换一批" }),
+                            )
                             .child(miuix_chip(
                                 "sort-toggle",
                                 None,
@@ -648,5 +712,19 @@ pub fn render_home_page(
                             )
                     })),
             )
+        })
+        // Seamless Infinite-Scroll Footer with Official Miuix Spinning Circle (`圈圈`)
+        .when(matches!(app.route, Route::Home | Route::Popular) && !app.cards.is_empty(), |d| {
+            d.child(miuix_load_more_footer(
+                "btn-home-load-more",
+                app.feed_loading_more,
+                app.feed_has_more,
+                "继续加载更多视频",
+                app.spinner_phase,
+                t,
+                cx.listener(|this, _, _, cx| {
+                    this.load_more_home_feed(cx);
+                }),
+            ))
         })
 }
