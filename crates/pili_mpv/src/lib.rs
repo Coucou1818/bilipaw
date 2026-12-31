@@ -148,6 +148,8 @@ enum Cmd {
     AddSubtitle(String),
     SetSubDelay(f64),
     ClearSubtitles,
+    SetDanmakuAss(Option<String>),
+    SetDanmakuVisible(bool),
     SetGlslShaders(String),
     ScreenshotToFile(String),
     SetRenderSize(u32, u32),
@@ -166,6 +168,7 @@ pub struct MpvEngine {
     worker: Mutex<WorkerSlot>,
     snapshot: Arc<Mutex<MpvSnapshot>>,
     latest_frame: Arc<Mutex<Option<VideoFrame>>>,
+    latest_ocr_frame: Arc<Mutex<Option<Arc<VideoFrame>>>>,
     frame_seq: Arc<AtomicU64>,
     cached_shaders: Mutex<String>,
     cached_render_size: Mutex<(u32, u32)>,
@@ -182,15 +185,20 @@ unsafe extern "C" fn on_render_update(ctx: *mut c_void) {
 
 impl MpvEngine {
     pub fn start() -> Self {
+        Self::start_with_hwnd(None)
+    }
+
+    pub fn start_with_hwnd(gpu_child_hwnd: Option<isize>) -> Self {
         let engine = Self {
             worker: Mutex::new(WorkerSlot::default()),
             snapshot: Arc::new(Mutex::new(MpvSnapshot::default())),
             latest_frame: Arc::new(Mutex::new(None)),
+            latest_ocr_frame: Arc::new(Mutex::new(None)),
             frame_seq: Arc::new(AtomicU64::new(0)),
             cached_shaders: Mutex::new(String::new()),
             cached_render_size: Mutex::new((2560, 1440)),
         };
-        engine.restart_backend(None);
+        engine.restart_backend(gpu_child_hwnd);
         engine
     }
 
@@ -236,10 +244,12 @@ impl MpvEngine {
             )
         };
         *self.latest_frame.lock() = None;
+        *self.latest_ocr_frame.lock() = None;
 
         let (tx, rx) = mpsc::channel::<Cmd>();
         let snap_bg = Arc::clone(&self.snapshot);
         let frame_bg = Arc::clone(&self.latest_frame);
+        let ocr_bg = Arc::clone(&self.latest_ocr_frame);
         let seq_bg = Arc::clone(&self.frame_seq);
         let initial_shaders = self.cached_shaders.lock().clone();
         let (init_rw, init_rh) = *self.cached_render_size.lock();
@@ -259,7 +269,7 @@ impl MpvEngine {
         let handle = thread::Builder::new()
             .name("pili-mpv-worker".into())
             .spawn(move || {
-                run_mpv_loop(lib, rx, snap_bg, frame_bg, seq_bg, gpu_child_hwnd);
+                run_mpv_loop(lib, rx, snap_bg, frame_bg, ocr_bg, seq_bg, gpu_child_hwnd);
             })
             .ok();
 
@@ -380,6 +390,21 @@ impl MpvEngine {
         self.send(Cmd::ClearSubtitles);
     }
 
+    /// Sets or clears the dedicated GPU `libass` danmaku `.ass` overlay track cleanly without disturbing BCC subtitles.
+    pub fn set_danmaku_ass(&self, path: Option<String>) {
+        self.send(Cmd::SetDanmakuAss(path));
+    }
+
+    /// Instantly toggles visibility of the GPU `libass` danmaku track (`false` removes it in <1ms).
+    pub fn set_danmaku_visible(&self, visible: bool) {
+        self.send(Cmd::SetDanmakuVisible(visible));
+    }
+
+    /// Returns the most recent SW frame for on-demand OCR without copying 33MB/frame on the UI thread!
+    pub fn latest_ocr_frame(&self) -> Option<Arc<VideoFrame>> {
+        self.latest_ocr_frame.lock().clone()
+    }
+
     /// M5-D: Applies Anime4K / custom GLSL shader chain (semicolon-separated paths on Windows).
     /// Only takes visible GPU effect when running in `vo=gpu` + `gpu-api=d3d11` child `HWND` mode.
     pub fn set_glsl_shaders(&self, shaders_list: impl Into<String>) {
@@ -461,6 +486,7 @@ fn run_mpv_loop(
     rx: Receiver<Cmd>,
     snapshot: Arc<Mutex<MpvSnapshot>>,
     latest_frame: Arc<Mutex<Option<VideoFrame>>>,
+    latest_ocr_frame: Arc<Mutex<Option<Arc<VideoFrame>>>>,
     frame_seq: Arc<AtomicU64>,
     gpu_child_hwnd: Option<isize>,
 ) {
@@ -473,18 +499,25 @@ fn run_mpv_loop(
 
         let is_gpu_hwnd = gpu_child_hwnd.is_some();
         if let Some(hwnd) = gpu_child_hwnd {
-            // Zero-copy native Win32 child HWND mode: enables 4K D3D11VA + Anime4K GLSL + libass GPU danmaku!
+            // Zero-copy native Win32 child HWND mode: enables 4K D3D11VA + Anime4K GLSL + crisp HiDPI libass danmaku!
             let _ = lib.set_option(ctx, "wid", &hwnd.to_string());
             let _ = lib.set_option(ctx, "vo", "gpu");
             let _ = lib.set_option(ctx, "gpu-api", "d3d11");
             let _ = lib.set_option(ctx, "gpu-context", "d3d11");
             let _ = lib.set_option(ctx, "hwdec", "d3d11va");
             let _ = lib.set_option(ctx, "sub-ass", "yes");
+            // Render libass at native HiDPI window resolution (NOT downsampled video resolution!) with zero blur!
+            let _ = lib.set_option(ctx, "blend-subtitles", "no");
+            let _ = lib.set_option(ctx, "sub-ass-scale-with-window", "yes");
+            let _ = lib.set_option(ctx, "sub-ass-use-video-data", "none");
+            let _ = lib.set_option(ctx, "sub-ass-hinting", "normal");
+            let _ = lib.set_option(ctx, "sub-gauss", "0");
             let _ = lib.set_option(ctx, "target-colorspace-hint", "yes");
         } else {
             // Software render context (100% compatible with GPUI RenderImage zero-Z-order composition)
             let _ = lib.set_option(ctx, "vo", "libmpv");
             let _ = lib.set_option(ctx, "hwdec", "auto-copy");
+            let _ = lib.set_option(ctx, "blend-subtitles", "no");
         }
 
         let _ = lib.set_option(ctx, "idle", "yes");
@@ -559,6 +592,8 @@ fn run_mpv_loop(
         let mut hdr_filter_active = false;
         let mut hdr_curve = "bt.2390".to_string();
         let mut audio_only_mode = false;
+        let mut danmaku_ass_path: Option<String> = None;
+        let mut danmaku_visible = true;
 
         'main_loop: loop {
             // 1. Drain commands
@@ -686,6 +721,33 @@ fn run_mpv_loop(
                     Cmd::ClearSubtitles => {
                         let _ = lib.command(ctx, &["sub-remove"]);
                         let _ = lib.set_property_str(ctx, "sub-delay", "0");
+                        if is_gpu_hwnd && danmaku_visible {
+                            if let Some(p) = danmaku_ass_path.as_deref() {
+                                attach_danmaku_ass_track(&lib, ctx, p);
+                            }
+                        }
+                    }
+                    Cmd::SetDanmakuAss(path) => {
+                        danmaku_ass_path = path;
+                        if is_gpu_hwnd {
+                            remove_danmaku_ass_tracks(&lib, ctx);
+                            if danmaku_visible {
+                                if let Some(p) = danmaku_ass_path.as_deref() {
+                                    attach_danmaku_ass_track(&lib, ctx, p);
+                                }
+                            }
+                        }
+                    }
+                    Cmd::SetDanmakuVisible(visible) => {
+                        danmaku_visible = visible;
+                        if is_gpu_hwnd {
+                            remove_danmaku_ass_tracks(&lib, ctx);
+                            if visible {
+                                if let Some(p) = danmaku_ass_path.as_deref() {
+                                    attach_danmaku_ass_track(&lib, ctx, p);
+                                }
+                            }
+                        }
                     }
                     Cmd::SetGlslShaders(list) => {
                         if list.trim().is_empty() {
@@ -703,6 +765,7 @@ fn run_mpv_loop(
                     }
                     Cmd::Stop => {
                         pending_seek_sec = None;
+                        danmaku_ass_path = None;
                         let _ = lib.command(ctx, &["stop"]);
                         if !is_gpu_hwnd {
                             let _ = set_hdr_tonemap_filter(&lib, ctx, false, &hdr_curve);
@@ -715,13 +778,14 @@ fn run_mpv_loop(
                         s.pos_updated_at = None;
                         s.hdr_mode = "SDR".into();
                         *latest_frame.lock() = None;
+                        *latest_ocr_frame.lock() = None;
                     }
                     Cmd::Shutdown => break 'main_loop,
                 }
             }
 
-            // 2. Drain mpv events (8ms cadence)
-            let ev_ptr = (lib.mpv_wait_event)(ctx, 0.008);
+            // 2. Drain mpv events (4ms cadence for snappy 240Hz responsiveness)
+            let ev_ptr = (lib.mpv_wait_event)(ctx, 0.004);
             if !ev_ptr.is_null() {
                 let ev = &*ev_ptr;
                 match ev.event_id {
@@ -818,6 +882,13 @@ fn run_mpv_loop(
                             s.video_height = h;
                             source_h = (h as u32).clamp(90, 4320);
                         }
+                        drop(s);
+                        if is_gpu_hwnd && danmaku_visible {
+                            if let Some(p) = danmaku_ass_path.as_deref() {
+                                remove_danmaku_ass_tracks(&lib, ctx);
+                                attach_danmaku_ass_track(&lib, ctx, p);
+                            }
+                        }
                     }
                     _ => {}
                 }
@@ -867,12 +938,17 @@ fn run_mpv_loop(
                             px[3] = 0xFF;
                         }
                         let seq = frame_seq.fetch_add(1, Ordering::AcqRel) + 1;
-                        *latest_frame.lock() = Some(VideoFrame {
+                        let vf = VideoFrame {
                             width: w,
                             height: h,
                             bgra: buf,
                             seq,
-                        });
+                        };
+                        // Store an Arc snapshot only every 15 frames (~4Hz) for OCR, avoiding 60Hz 33MB clones on UI thread!
+                        if seq % 15 == 1 {
+                            *latest_ocr_frame.lock() = Some(Arc::new(vf.clone()));
+                        }
+                        *latest_frame.lock() = Some(vf);
                     }
                 }
             }
@@ -945,6 +1021,63 @@ fn run_mpv_loop(
         }
         drop(wake_flag);
         (lib.mpv_terminate_destroy)(ctx);
+    }
+}
+
+const DANMAKU_TRACK_TITLE: &str = "BiliPawDanmaku";
+
+unsafe fn remove_danmaku_ass_tracks(lib: &MpvLib, ctx: *mut mpv_handle) {
+    let count = lib.get_property_i64(ctx, "track-list/count").unwrap_or(0);
+    let mut ids_to_remove = Vec::new();
+    for i in 0..count {
+        let typ = lib
+            .get_property_str(ctx, &format!("track-list/{i}/type"))
+            .unwrap_or_default();
+        if typ != "sub" {
+            continue;
+        }
+        let title = lib
+            .get_property_str(ctx, &format!("track-list/{i}/title"))
+            .unwrap_or_default();
+        let ext = lib
+            .get_property_str(ctx, &format!("track-list/{i}/external-filename"))
+            .unwrap_or_default();
+        if title == DANMAKU_TRACK_TITLE || ext.ends_with("gpu_danmaku_live.ass") {
+            if let Some(id) = lib.get_property_i64(ctx, &format!("track-list/{i}/id")) {
+                ids_to_remove.push(id);
+            }
+        }
+    }
+    for id in ids_to_remove {
+        let id_s = id.to_string();
+        let _ = lib.command(ctx, &["sub-remove", &id_s]);
+    }
+}
+
+unsafe fn attach_danmaku_ass_track(lib: &MpvLib, ctx: *mut mpv_handle, path: &str) {
+    let has_other_sub = lib
+        .get_property_i64(ctx, "sid")
+        .map(|sid| sid > 0)
+        .unwrap_or(false);
+    if has_other_sub {
+        // Keep user's official BCC subtitle on primary `sid` and show crisp danmaku on `secondary-sid`!
+        let _ = lib.command(ctx, &["sub-add", path, "auto", DANMAKU_TRACK_TITLE]);
+        let count = lib.get_property_i64(ctx, "track-list/count").unwrap_or(0);
+        for i in (0..count).rev() {
+            let title = lib
+                .get_property_str(ctx, &format!("track-list/{i}/title"))
+                .unwrap_or_default();
+            if title == DANMAKU_TRACK_TITLE {
+                if let Some(id) = lib.get_property_i64(ctx, &format!("track-list/{i}/id")) {
+                    let _ = lib.set_property_str(ctx, "secondary-sid", &id.to_string());
+                    let _ = lib.set_property_str(ctx, "secondary-sub-visibility", "yes");
+                }
+                break;
+            }
+        }
+    } else {
+        let _ = lib.command(ctx, &["sub-add", path, "select", DANMAKU_TRACK_TITLE]);
+        let _ = lib.set_property_str(ctx, "sub-visibility", "yes");
     }
 }
 
