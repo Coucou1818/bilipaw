@@ -174,7 +174,7 @@ pub struct PlayerOsd {
     pub icon: Option<MiuixIcon>,
     pub text: SharedString,
     pub progress: Option<f32>,
-    pub ticks: u16,
+    pub expires_at: Instant,
 }
 
 #[allow(dead_code)]
@@ -316,7 +316,7 @@ pub struct RustCoreSettings {
     pub last_bytes_served: u64,
 }
 
-/// Complete Miuix / HyperOS 2 Folme Spring Animation Controller stepped cleanly at 60Hz.
+/// Complete Miuix / HyperOS 2 Folme Spring Animation Controller stepped at native display VSync (60Hz–240Hz+).
 pub struct AppAnims {
     pub last_step: Instant,
     pub nav_pill_idx: FolmeSpring,
@@ -333,6 +333,8 @@ pub struct AppAnims {
     pub login_modal: FolmeSpring,
     pub toast_slide: FolmeSpring,
     pub controls_alpha: FolmeSpring,
+    pub home_refresh_banner: FolmeSpring,
+    pub dynamic_refresh_banner: FolmeSpring,
     pub switches: HashMap<&'static str, FolmeSpring>,
 }
 
@@ -355,6 +357,7 @@ impl AppAnims {
         switches.insert("sw-dm-top", FolmeSpring::miuix_switch(settings.danmaku_show_top));
         switches.insert("sw-dm-bottom", FolmeSpring::miuix_switch(settings.danmaku_show_bottom));
         switches.insert("sw-dm-color", FolmeSpring::miuix_switch(settings.danmaku_show_color));
+        switches.insert("sw-dm-bold", FolmeSpring::miuix_switch(settings.danmaku_bold));
         switches.insert("sw-ambient-bg", FolmeSpring::miuix_switch(settings.use_ambient_backdrop));
         switches.insert("sw-close-tray", FolmeSpring::miuix_switch(settings.close_to_tray));
         switches.insert("sw-smtc", FolmeSpring::miuix_switch(settings.enable_smtc));
@@ -362,6 +365,9 @@ impl AppAnims {
         switches.insert("sw-gpu-hwnd", FolmeSpring::miuix_switch(settings.enable_gpu_hwnd));
         switches.insert("sw-gpu-dm", FolmeSpring::miuix_switch(settings.enable_gpu_danmaku));
         switches.insert("sw-nav-collapse", FolmeSpring::miuix_switch(settings.nav_collapsed));
+        switches.insert("sw-click-pause", FolmeSpring::miuix_switch(settings.click_to_pause));
+        switches.insert("sw-dblclick-fs", FolmeSpring::miuix_switch(settings.double_click_fullscreen));
+        switches.insert("sw-smooth-240hz", FolmeSpring::miuix_switch(settings.smooth_scroll_240hz));
 
         Self {
             last_step: Instant::now(),
@@ -379,6 +385,8 @@ impl AppAnims {
             login_modal: FolmeSpring::dialog_spring(),
             toast_slide: FolmeSpring::popup_spring(),
             controls_alpha: FolmeSpring::new(1.0, 0.94, 0.24),
+            home_refresh_banner: FolmeSpring::panel_slide(0.0),
+            dynamic_refresh_banner: FolmeSpring::panel_slide(0.0),
             switches,
         }
     }
@@ -416,6 +424,8 @@ impl AppAnims {
         active |= self.login_modal.step(dt);
         active |= self.toast_slide.step(dt);
         active |= self.controls_alpha.step(dt);
+        active |= self.home_refresh_banner.step(dt);
+        active |= self.dynamic_refresh_banner.step(dt);
         for sw in self.switches.values_mut() {
             active |= sw.step(dt);
         }
@@ -448,19 +458,26 @@ pub struct PiliApp {
     pub avatar_order: VecDeque<String>,
     pub in_flight_avatars: HashSet<String>,
 
-    // Home / Popular / Search / Bangumi state
+    // Home / Popular / Search / Bangumi state + infinite scroll & Miuix refresh spinner
     pub feed_source: FeedSource,
     pub feed_loading: bool,
+    pub feed_loading_more: bool,
+    pub feed_has_more: bool,
     pub feed_error: Option<SharedString>,
     pub fresh_idx: u32,
     pub popular_page: u32,
+    pub search_page: u32,
+    pub home_feed_generation: u64,
+    pub home_scroll_handle: ScrollHandle,
+    pub home_smooth_target_y: Option<f32>,
+    pub home_refresh_done_until: Option<Instant>,
     pub selected_category: &'static str,
     pub sort_mode: &'static str,
     pub cards: Vec<VideoCardItem>,
     pub bangumi_items: Vec<BangumiRankItem>,
     pub bangumi_loading: bool,
 
-    // Dedicated Dynamic Page state (Followed UP panel + filtered timeline + rich tabs + pagination)
+    // Dedicated Dynamic Page state (Followed UP panel + filtered timeline + rich tabs + infinite scroll)
     pub dynamic_up_panel_pos: UpPanelPosition,
     pub dynamic_tab: DynamicTab,
     pub dynamic_ups: Vec<DynamicUpItem>,
@@ -472,6 +489,9 @@ pub struct PiliApp {
     pub dynamic_loading_more: bool,
     pub dynamic_error: Option<SharedString>,
     pub dynamic_generation: u64,
+    pub dynamic_scroll_handle: ScrollHandle,
+    pub dynamic_smooth_target_y: Option<f32>,
+    pub dynamic_refresh_done_until: Option<Instant>,
 
     // M4 Personal Library (History w/ Resume + Favorites + Watch Later)
     pub library_tab: LibraryTab,
@@ -626,7 +646,15 @@ pub struct PiliApp {
     pub danmaku_marked_text: String,
     pub danmaku_sending: bool,
     pub toast_msg: Option<SharedString>,
-    pub toast_ticks: u16,
+    pub toast_expires_at: Option<Instant>,
+    pub spinner_phase: f32,
+    pub last_frame_instant: Instant,
+    pub last_stage_mouse_pos: Option<(f32, f32)>,
+    pub pending_stage_click: Option<Instant>,
+    pub click_to_pause: bool,
+    pub double_click_fullscreen: bool,
+    pub controls_auto_hide_secs: u32,
+    pub smooth_scroll_240hz: bool,
 
     // M5-A Liquid Glass 2.0 Navigation & Banner Preferences
     pub nav_layout: NavLayout,
@@ -669,7 +697,6 @@ pub struct PiliApp {
     pub enable_gpu_hwnd: bool,
     pub anime4k_preset: String,
     pub enable_gpu_danmaku: bool,
-    pub last_frame_bgra: Option<(u32, u32, Vec<u8>)>,
     pub ocr_result_text: Option<SharedString>,
 }
 
@@ -677,9 +704,16 @@ impl PiliApp {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let saved = PersistedSettings::load();
         let proxy_port = pili_core::pili_core_start_proxy(saved.concurrency.clamp(2, 8));
-        let mpv = Arc::new(MpvEngine::start());
+        // Boot directly into persisted D3D11 GPU HWND mode if enabled (fixes startup desync!)
+        let initial_gpu_hwnd = if saved.enable_gpu_hwnd {
+            crate::win_native::ensure_video_child_hwnd()
+        } else {
+            None
+        };
+        let actual_gpu_hwnd = initial_gpu_hwnd.is_some();
+        let mpv = Arc::new(MpvEngine::start_with_hwnd(initial_gpu_hwnd));
 
-        // Restore persisted audio mode & volume immediately!
+        // Restore persisted audio mode, volume, hwdec, HDR curve, Anime4K shaders & danmaku visibility immediately!
         let restored_norm = match saved.norm_mode.as_str() {
             "dynaudnorm" => AudioNormMode::Dynaudnorm,
             "loudnorm" => AudioNormMode::Loudnorm,
@@ -690,9 +724,18 @@ impl PiliApp {
         mpv.set_volume_pct(saved.volume_pct);
         mpv.set_hwdec(saved.hwdec_mode.clone());
         mpv.set_hdr_tonemap(saved.hdr_tonemap.clone());
+        mpv.set_danmaku_visible(saved.show_danmaku);
+        if actual_gpu_hwnd && saved.anime4k_preset != "off" {
+            let shaders = crate::anime4k::resolve_glsl_shaders(&saved.anime4k_preset);
+            if !shaders.is_empty() {
+                mpv.set_glsl_shaders(shaders);
+            }
+        }
         let mpv_snap = mpv.snapshot();
         let danmaku_prefs = DanmakuPrefs {
             font_scale: saved.danmaku_font_scale,
+            stroke_width: saved.danmaku_stroke_width,
+            bold: saved.danmaku_bold,
             opacity: saved.danmaku_opacity,
             speed: saved.danmaku_speed,
             area: saved.danmaku_area,
@@ -751,16 +794,18 @@ impl PiliApp {
             duration_sec: 0,
         }];
 
-        // Silky 60Hz (16ms) UI tick loop for zero-stutter danmaku, Folme springs, and libmpv frames!
+        // Lightweight 20Hz (50ms) background supervisor for network/proxy/SMTC/download/deadline telemetry.
+        // All UI motion, Folme springs, spinners, SW frames & smooth scroll run at NATIVE display VSync (up to 240Hz+)
+        // via `window.request_animation_frame()` inside `on_vsync_frame()` with 0% idle overhead!
         cx.spawn(async move |this: WeakEntity<PiliApp>, cx: &mut AsyncApp| {
             let mut tick: u64 = 0;
             loop {
                 cx.background_executor()
-                    .timer(Duration::from_millis(16))
+                    .timer(Duration::from_millis(50))
                     .await;
                 tick = tick.wrapping_add(1);
                 let ok = this.update(cx, |app, cx| {
-                    app.on_tick(tick, cx);
+                    app.on_background_tick(tick, cx);
                 });
                 if ok.is_err() {
                     break;
@@ -791,9 +836,16 @@ impl PiliApp {
             in_flight_avatars: HashSet::new(),
             feed_source: FeedSource::Recommend,
             feed_loading: true,
+            feed_loading_more: false,
+            feed_has_more: true,
             feed_error: None,
             fresh_idx: 1,
             popular_page: 1,
+            search_page: 1,
+            home_feed_generation: 0,
+            home_scroll_handle: ScrollHandle::new(),
+            home_smooth_target_y: None,
+            home_refresh_done_until: None,
             selected_category: "全部",
             sort_mode: "综合排序",
             cards,
@@ -810,6 +862,9 @@ impl PiliApp {
             dynamic_loading_more: false,
             dynamic_error: None,
             dynamic_generation: 0,
+            dynamic_scroll_handle: ScrollHandle::new(),
+            dynamic_smooth_target_y: None,
+            dynamic_refresh_done_until: None,
             library_tab: LibraryTab::History,
             history_items: Vec::new(),
             history_cursor: (0, 0),
@@ -867,7 +922,7 @@ impl PiliApp {
             episodes,
             inspector_tab: InspectorTab::Intro,
             theater_mode: false,
-            show_danmaku: true,
+            show_danmaku: saved.show_danmaku,
             show_hud_pill: saved.show_hud_pill,
             show_audio_popover: false,
             liked: false,
@@ -940,7 +995,15 @@ impl PiliApp {
             danmaku_marked_text: String::new(),
             danmaku_sending: false,
             toast_msg: None,
-            toast_ticks: 0,
+            toast_expires_at: None,
+            spinner_phase: 0.0,
+            last_frame_instant: Instant::now(),
+            last_stage_mouse_pos: None,
+            pending_stage_click: None,
+            click_to_pause: saved.click_to_pause,
+            double_click_fullscreen: saved.double_click_fullscreen,
+            controls_auto_hide_secs: saved.controls_auto_hide_secs,
+            smooth_scroll_240hz: saved.smooth_scroll_240hz,
             nav_layout: saved.nav_layout,
             nav_collapsed: saved.nav_collapsed,
             dismiss_login_banner: saved.dismiss_login_banner,
@@ -972,10 +1035,9 @@ impl PiliApp {
             webdav_url: saved.webdav_url,
             webdav_user: saved.webdav_user,
             webdav_pass: saved.webdav_pass,
-            enable_gpu_hwnd: saved.enable_gpu_hwnd,
+            enable_gpu_hwnd: actual_gpu_hwnd,
             anime4k_preset: saved.anime4k_preset,
             enable_gpu_danmaku: saved.enable_gpu_danmaku,
-            last_frame_bgra: None,
             ocr_result_text: None,
         };
 
@@ -1037,6 +1099,13 @@ impl PiliApp {
             enable_gpu_hwnd: self.enable_gpu_hwnd,
             anime4k_preset: self.anime4k_preset.clone(),
             enable_gpu_danmaku: self.enable_gpu_danmaku,
+            show_danmaku: self.show_danmaku,
+            danmaku_stroke_width: self.danmaku_prefs.stroke_width,
+            danmaku_bold: self.danmaku_prefs.bold,
+            click_to_pause: self.click_to_pause,
+            double_click_fullscreen: self.double_click_fullscreen,
+            controls_auto_hide_secs: self.controls_auto_hide_secs,
+            smooth_scroll_240hz: self.smooth_scroll_240hz,
         }
         .save();
     }
@@ -1138,6 +1207,7 @@ impl PiliApp {
             self.rust_core.enable_danmaku_mask,
             &self.danmaku_prefs,
         );
+        self.sync_gpu_danmaku_ass();
         self.save_settings();
         self.show_toast(
             if self.rust_core.enable_danmaku_mask {
@@ -1310,74 +1380,288 @@ impl PiliApp {
     }
 
     // ========================================================================
-    // 60Hz UI Tick: Folme Springs, Zero-Copy Video Frames, Silky Danmaku, Telemetry
+    // Native Display VSync Frame Loop (60Hz / 120Hz / 144Hz / 240Hz+)
     // ========================================================================
 
-    fn on_tick(&mut self, tick: u64, cx: &mut Context<Self>) {
-        let mut dirty = false;
+    /// Called at the start of every GPUI `render(window, cx)` pass synchronized directly to Windows `DwmFlush`.
+    /// Steps Folme springs, Miuix spinners, 240Hz smooth scroll, SW video frames & pending click disambiguation
+    /// with exact sub-millisecond `dt`, requesting the next hardware VSync ONLY when visually animating (0% idle CPU!).
+    pub fn on_vsync_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let now = Instant::now();
+        let dt = now
+            .saturating_duration_since(self.last_frame_instant)
+            .as_secs_f32()
+            .clamp(0.0005, 0.05);
+        self.last_frame_instant = now;
 
-        // 0. Drain Windows Tray & SMTC hardware media key commands every tick!
-        self.handle_native_commands(cx);
+        // 0. Immediately process Win32 Tray, SMTC & GPU HWND child stage events (<4ms latency on 240Hz!)
+        self.handle_native_commands_with_window(Some(window), cx);
 
-        // 1. Step all Miuix/BiliPai Folme physics springs at 60Hz!
-        if self.anims.step_all() {
-            dirty = true;
+        // 1. Resolve pending single-click play/pause disambiguation after 190ms (cancelled by double-click fullscreen)
+        let mut needs_next = false;
+        if let Some(clicked_at) = self.pending_stage_click {
+            if now.saturating_duration_since(clicked_at) >= Duration::from_millis(190) {
+                self.pending_stage_click = None;
+                if self.route == Route::Player && self.click_to_pause {
+                    self.toggle_play_pause_with_osd(cx);
+                }
+            } else {
+                needs_next = true;
+            }
         }
 
-        // 2. Zero-copy latest video frame handoff from libmpv (stash BGRA for instant WinRT OCR!)
-        let seq = self.mpv.current_frame_seq();
-        if seq != self.last_frame_seq {
-            if let Some(frame) = self.mpv.take_latest_frame() {
-                self.last_frame_bgra = Some((frame.width, frame.height, frame.bgra.clone()));
-                if let Some(rgba) = RgbaImage::from_raw(frame.width, frame.height, frame.bgra) {
-                    if let Some(old) = self.video_frame_img.replace(Arc::new(RenderImage::new(
-                        SmallVec::from_elem(Frame::new(rgba), 1),
-                    ))) {
-                        self.pending_drop_frames.push(old);
+        // 2. M4 Player Auto-Hide Controls target & unmounted hover guard (eliminates random bottom-bar popups!)
+        if self.route == Route::Player {
+            if self.anims.controls_alpha.value <= 0.03 {
+                self.controls_hovering = false;
+                self.seek_hover_ratio = None;
+            }
+            let hide_dur = if self.controls_auto_hide_secs == 0 {
+                Duration::from_secs(86400)
+            } else {
+                Duration::from_secs(self.controls_auto_hide_secs as u64)
+            };
+            let should_show_controls = !self.effective_playing()
+                || self.controls_hovering
+                || self.show_audio_popover
+                || self.show_quality_menu
+                || self.seek_hover_ratio.is_some()
+                || self.controls_auto_hide_secs == 0
+                || self.last_player_mouse_move.elapsed() < hide_dur;
+            let target_alpha = if should_show_controls { 1.0 } else { 0.0 };
+            if (self.anims.controls_alpha.target - target_alpha).abs() > 0.01 {
+                self.anims.controls_alpha.set_target(target_alpha);
+            }
+        }
+
+        // 3. Miuix refresh header expansion targets (smoothly opens on loading, shows "刷新完成" briefly, then folds)
+        let home_banner_on = self.feed_loading
+            || self
+                .home_refresh_done_until
+                .map(|t| now < t)
+                .unwrap_or(false);
+        if self.home_refresh_done_until.map(|t| now >= t).unwrap_or(false) {
+            self.home_refresh_done_until = None;
+        }
+        self.anims
+            .home_refresh_banner
+            .set_target(if home_banner_on { 1.0 } else { 0.0 });
+
+        let dyn_banner_on = self.dynamic_loading
+            || self
+                .dynamic_refresh_done_until
+                .map(|t| now < t)
+                .unwrap_or(false);
+        if self.dynamic_refresh_done_until.map(|t| now >= t).unwrap_or(false) {
+            self.dynamic_refresh_done_until = None;
+        }
+        self.anims
+            .dynamic_refresh_banner
+            .set_target(if dyn_banner_on { 1.0 } else { 0.0 });
+
+        // 4. Advance Toast & OSD real-time deadlines (refresh-rate independent!)
+        if let Some(exp) = self.toast_expires_at {
+            if now >= exp {
+                self.toast_expires_at = None;
+                self.toast_msg = None;
+                self.anims.toast_slide.set_target(0.0);
+            } else if exp.saturating_duration_since(now) <= Duration::from_millis(260) {
+                self.anims.toast_slide.set_target(0.0);
+            }
+        }
+        if let Some(osd) = self.player_osd.as_ref() {
+            if now >= osd.expires_at {
+                self.player_osd = None;
+            }
+        }
+
+        // 5. Step all Folme physics springs at native hardware VSync!
+        if self.anims.step_all() {
+            needs_next = true;
+        }
+
+        // 6. Step official Miuix `InfiniteProgressIndicator` spinner (800ms per full revolution) ONLY when visible
+        let spinner_visible = (matches!(
+            self.route,
+            Route::Home | Route::Popular | Route::Weekly | Route::Bangumi
+        ) && (self.feed_loading || self.feed_loading_more || self.bangumi_loading))
+            || (self.route == Route::Dynamic
+                && (self.dynamic_loading || self.dynamic_loading_more))
+            || (self.route == Route::Live && self.live_loading)
+            || (self.route == Route::Library
+                && (self.history_loading || self.fav_loading || self.watch_later_loading))
+            || (self.route == Route::Player && (self.player_loading || self.ai_summary_loading))
+            || (self.route == Route::Settings && self.rust_core.is_probing);
+        if spinner_visible {
+            self.spinner_phase =
+                (self.spinner_phase + dt * (std::f32::consts::TAU / 0.8)) % std::f32::consts::TAU;
+            needs_next = true;
+        }
+
+        // 7. Step buttery 240Hz exponential smooth scroll interpolation for Home & Dynamic mouse-wheel glide!
+        if self.step_smooth_scroll(dt) {
+            needs_next = true;
+        }
+
+        // 8. Auto-trigger infinite scroll when user nears bottom of Home / Popular / Search / Dynamic!
+        self.check_infinite_scroll(cx);
+
+        // 9. Zero-clone SW video frame handoff (only when NOT in GPU HWND mode!)
+        if !self.enable_gpu_hwnd {
+            let seq = self.mpv.current_frame_seq();
+            if seq != self.last_frame_seq {
+                if let Some(frame) = self.mpv.take_latest_frame() {
+                    if let Some(rgba) = RgbaImage::from_raw(frame.width, frame.height, frame.bgra) {
+                        if let Some(old) = self.video_frame_img.replace(Arc::new(
+                            RenderImage::new(SmallVec::from_elem(Frame::new(rgba), 1)),
+                        )) {
+                            self.pending_drop_frames.push(old);
+                        }
+                        self.last_frame_seq = seq;
                     }
-                    self.last_frame_seq = seq;
-                    dirty = true;
                 }
             }
         }
 
-        // 3. Smooth 60Hz danmaku & player clock redraw whenever actively playing!
-        if (self.route == Route::Player && self.mpv_snap.playing && self.show_danmaku)
-            || (self.route == Route::Live && self.active_live.is_some() && self.show_danmaku)
+        // 10. Request next hardware VSync frame ONLY when visual content is actively moving!
+        let sw_danmaku_animating = self.route == Route::Player
+            && self.effective_playing()
+            && self.show_danmaku
+            && !(self.enable_gpu_hwnd && self.enable_gpu_danmaku);
+        let live_danmaku_animating =
+            self.route == Route::Live && self.active_live.is_some() && self.show_danmaku;
+        let sw_video_animating =
+            (self.route == Route::Player || (self.route == Route::Live && self.active_live.is_some()))
+                && !self.enable_gpu_hwnd
+                && self.mpv_snap.playing;
+        let cover_fading = self
+            .cover_loaded_at
+            .values()
+            .any(|at| at.elapsed() < Duration::from_millis(200));
+
+        if needs_next
+            || sw_danmaku_animating
+            || live_danmaku_animating
+            || sw_video_animating
+            || cover_fading
         {
+            window.request_animation_frame();
+        }
+    }
+
+    fn step_smooth_scroll(&mut self, dt: f32) -> bool {
+        let mut active = false;
+        let alpha = 1.0 - (-dt * 18.0).exp(); // Crisp ~110ms settle at 240Hz without mushy lag!
+
+        if let Some(target_y) = self.home_smooth_target_y {
+            if self.route != Route::Home && self.route != Route::Popular {
+                self.home_smooth_target_y = None;
+            } else {
+                let max_h: f32 = self.home_scroll_handle.max_offset().height.into();
+                let clamped_target = target_y.clamp(-max_h.max(0.0), 0.0);
+                let cur = self.home_scroll_handle.offset();
+                let cur_y: f32 = cur.y.into();
+                let diff = clamped_target - cur_y;
+                if diff.abs() < 0.6 {
+                    self.home_scroll_handle
+                        .set_offset(point(cur.x, px(clamped_target)));
+                    self.home_smooth_target_y = None;
+                } else {
+                    self.home_scroll_handle
+                        .set_offset(point(cur.x, px(cur_y + diff * alpha)));
+                    self.home_smooth_target_y = Some(clamped_target);
+                    active = true;
+                }
+            }
+        }
+
+        if let Some(target_y) = self.dynamic_smooth_target_y {
+            if self.route != Route::Dynamic {
+                self.dynamic_smooth_target_y = None;
+            } else {
+                let max_h: f32 = self.dynamic_scroll_handle.max_offset().height.into();
+                let clamped_target = target_y.clamp(-max_h.max(0.0), 0.0);
+                let cur = self.dynamic_scroll_handle.offset();
+                let cur_y: f32 = cur.y.into();
+                let diff = clamped_target - cur_y;
+                if diff.abs() < 0.6 {
+                    self.dynamic_scroll_handle
+                        .set_offset(point(cur.x, px(clamped_target)));
+                    self.dynamic_smooth_target_y = None;
+                } else {
+                    self.dynamic_scroll_handle
+                        .set_offset(point(cur.x, px(cur_y + diff * alpha)));
+                    self.dynamic_smooth_target_y = Some(clamped_target);
+                    active = true;
+                }
+            }
+        }
+
+        active
+    }
+
+    // ========================================================================
+    // Lightweight 20Hz (50ms) Background Telemetry & Deadline Supervisor
+    // ========================================================================
+
+    fn on_background_tick(&mut self, tick: u64, cx: &mut Context<Self>) {
+        let mut dirty = false;
+        let now = Instant::now();
+
+        // 0. If any Win32 native command arrived while window wasn't animating, wake GPUI!
+        if crate::win_native::has_pending_commands() {
             dirty = true;
         }
 
-        // 4. Refresh mpv telemetry snapshot at ~20Hz (every 3 ticks at 60Hz)
-        if tick % 3 == 0 {
+        // 1. Check SW video frame arrival when not already animating at VSync
+        if !self.enable_gpu_hwnd && self.mpv.current_frame_seq() != self.last_frame_seq {
+            dirty = true;
+        }
+
+        // 2. Refresh mpv telemetry snapshot at ~10Hz (every 2 ticks = 100ms) when media is open
+        if tick % 2 == 0
+            && (self.route == Route::Player
+                || self.route == Route::Listen
+                || (self.route == Route::Live && self.active_live.is_some())
+                || self.show_audio_popover)
+        {
+            let prev_playing = self.mpv_snap.playing;
+            let prev_pos = self.mpv_snap.position_sec as i64;
             self.mpv_snap = self.mpv.snapshot();
             if !self.mpv_snap.has_media && self.route == Route::Player && self.demo_playing {
-                self.demo_pos_sec = (self.demo_pos_sec + 0.05) % self.demo_dur_sec;
+                self.demo_pos_sec = (self.demo_pos_sec + 0.1) % self.demo_dur_sec;
             }
-            if self.route == Route::Player
-                || (self.route == Route::Live && self.active_live.is_some())
-                || self.show_audio_popover
+            // In GPU HWND mode with controls hidden, only redraw UI once per second (or on play/pause change)!
+            let gpu_quiet = self.route == Route::Player
+                && self.enable_gpu_hwnd
+                && self.anims.controls_alpha.value <= 0.03
+                && !self.show_hud_pill
+                && !self.show_audio_popover
+                && !self.show_quality_menu;
+            if !gpu_quiet
+                || prev_playing != self.mpv_snap.playing
+                || prev_pos != (self.mpv_snap.position_sec as i64)
             {
                 dirty = true;
             }
         }
 
-        // 5. Poll pili_core live WebSocket Brotli/Zlib danmaku ~4Hz
-        if tick % 15 == 0 && self.live_session_id > 0 {
+        // 3. Poll pili_core live WebSocket Brotli/Zlib danmaku ~4Hz (every 5 ticks = 250ms)
+        if tick % 5 == 0 && self.live_session_id > 0 {
             if self.poll_live_danmaku() {
                 dirty = true;
             }
         }
 
-        // 6. Poll pili_core multi-thread downloads & auto-mux MP4 ~2Hz
-        if tick % 30 == 0 && !self.download_jobs.is_empty() {
+        // 4. Poll pili_core multi-thread downloads & auto-mux MP4 ~2Hz (every 10 ticks = 500ms)
+        if tick % 10 == 0 && !self.download_jobs.is_empty() {
             if self.poll_downloads(cx) {
                 dirty = true;
             }
         }
 
-        // 7. Poll real pili_core proxy stats ~1Hz and compute real MB/s throughput
-        if tick % 60 == 0 {
+        // 5. Poll real pili_core proxy stats ~1Hz (every 20 ticks = 1000ms)
+        if tick % 20 == 0 {
             let mut buf = vec![0u8; 2048];
             let n = unsafe { pili_core::pili_core_get_stats(buf.as_mut_ptr(), buf.len()) };
             if n > 0 {
@@ -1392,7 +1676,13 @@ impl PiliApp {
                         self.rust_core.peak_throughput_mbps = mbps;
                     }
                     self.rust_core.proxy_stats = stats;
-                    dirty = true;
+                    // Only repaint UI on stats change if Settings/RustCore or Player HUD is actually visible!
+                    if (self.route == Route::Settings
+                        && self.settings_cat == SettingsCategory::RustCore)
+                        || (self.route == Route::Player && self.show_hud_pill)
+                    {
+                        dirty = true;
+                    }
                 }
             }
             // M5-B: Sync SMTC media overlay & tray tooltip ~1Hz + Listen sleep timer countdown
@@ -1430,8 +1720,8 @@ impl PiliApp {
             }
         }
 
-        // 8. Sync playback progress heartbeat to Bilibili watch history every 15s (900 ticks at 60Hz)
-        if tick % 900 == 0
+        // 6. Sync playback progress heartbeat to Bilibili watch history every 15s (300 ticks @ 20Hz)
+        if tick % 300 == 0
             && self.route == Route::Player
             && self.user.is_login
             && self.mpv_snap.has_media
@@ -1455,21 +1745,26 @@ impl PiliApp {
             }
         }
 
-        // 9. M4 Player Auto-Hide Controls, Long-Press Turbo Speed, OSD & SponsorBlock Auto-Skip
+        // 7. Player auto-hide deadline check, Long-Press Turbo Speed & BiliSponsorBlock
         if self.route == Route::Player {
+            let hide_dur = if self.controls_auto_hide_secs == 0 {
+                Duration::from_secs(86400)
+            } else {
+                Duration::from_secs(self.controls_auto_hide_secs as u64)
+            };
             let should_show_controls = !self.effective_playing()
                 || self.controls_hovering
                 || self.show_audio_popover
                 || self.show_quality_menu
                 || self.seek_hover_ratio.is_some()
-                || self.last_player_mouse_move.elapsed() < Duration::from_millis(2500);
+                || self.controls_auto_hide_secs == 0
+                || self.last_player_mouse_move.elapsed() < hide_dur;
             let target_alpha = if should_show_controls { 1.0 } else { 0.0 };
             if (self.anims.controls_alpha.target - target_alpha).abs() > 0.01 {
                 self.anims.controls_alpha.set_target(target_alpha);
                 dirty = true;
             }
 
-            // Long-press Right Arrow (>320ms) activates 2.5x temporary turbo speed!
             if let Some(down_at) = self.right_key_down_at {
                 if !self.turbo_speed_active && down_at.elapsed() >= Duration::from_millis(320) {
                     self.turbo_speed_active = true;
@@ -1480,8 +1775,7 @@ impl PiliApp {
                 }
             }
 
-            // BiliSponsorBlock check (~4Hz)
-            if tick % 15 == 0
+            if tick % 5 == 0
                 && self.enable_sponsorblock
                 && self.effective_playing()
                 && !self.sponsor_segments.is_empty()
@@ -1522,36 +1816,37 @@ impl PiliApp {
             }
         }
 
-        if let Some(osd) = self.player_osd.as_mut() {
-            if osd.ticks > 0 {
-                osd.ticks -= 1;
-                if osd.ticks == 0 {
-                    self.player_osd = None;
-                    dirty = true;
-                }
+        // 8. Check OSD / Toast / Refresh-Complete expiry so they dismiss cleanly even if idle
+        if let Some(osd) = self.player_osd.as_ref() {
+            if now >= osd.expires_at {
+                self.player_osd = None;
+                dirty = true;
             }
         }
-
-        // Smooth 180ms cover fade-in repaint cadence
-        if self
-            .cover_loaded_at
-            .values()
-            .any(|at| at.elapsed() < Duration::from_millis(220))
-        {
-            dirty = true;
-        }
-
-        // 10. Toast countdown (~3 seconds = 180 ticks at 60Hz) with smooth Folme exit slide
-        if self.toast_ticks > 0 {
-            self.toast_ticks -= 1;
-            if self.toast_ticks == 16 {
-                self.anims.toast_slide.set_target(0.0);
-                dirty = true;
-            } else if self.toast_ticks == 0 {
+        if let Some(exp) = self.toast_expires_at {
+            if now >= exp {
+                self.toast_expires_at = None;
                 self.toast_msg = None;
                 self.anims.toast_slide.set_target(0.0);
                 dirty = true;
+            } else if exp.saturating_duration_since(now) <= Duration::from_millis(280)
+                && self.anims.toast_slide.target > 0.5
+            {
+                self.anims.toast_slide.set_target(0.0);
+                dirty = true;
             }
+        }
+        if self.home_refresh_done_until.map(|t| now >= t).unwrap_or(false)
+            || self.dynamic_refresh_done_until.map(|t| now >= t).unwrap_or(false)
+        {
+            dirty = true;
+        }
+        if self
+            .pending_stage_click
+            .map(|t| now.saturating_duration_since(t) >= Duration::from_millis(185))
+            .unwrap_or(false)
+        {
+            dirty = true;
         }
 
         if dirty {
@@ -1877,7 +2172,7 @@ impl PiliApp {
 
     pub fn show_toast(&mut self, msg: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.toast_msg = Some(msg.into());
-        self.toast_ticks = 180; // ~3 seconds at 60Hz
+        self.toast_expires_at = Some(Instant::now() + Duration::from_millis(2800));
         self.anims.toast_slide.trigger_from(0.0, 1.0);
         cx.notify();
     }
@@ -2020,8 +2315,30 @@ impl PiliApp {
         let alt = ev.keystroke.modifiers.alt;
         let shift = ev.keystroke.modifiers.shift;
 
-        // Global player hotkeys when NOT typing into a text input box!
+        // Global player & feed hotkeys when NOT typing into a text input box!
         if target == InputTarget::None {
+            // F5 or Ctrl+R refreshes current Home / Popular / Dynamic feed with Miuix spinner!
+            if key == "f5" || (ctrl && key.eq_ignore_ascii_case("r")) {
+                match self.route {
+                    Route::Home => {
+                        self.selected_category = "全部";
+                        self.load_home_feed(true, cx);
+                        return;
+                    }
+                    Route::Popular => {
+                        self.load_popular_feed(false, cx);
+                        return;
+                    }
+                    Route::Dynamic => {
+                        self.load_dynamic_feed(true, cx);
+                        if self.dynamic_tab != DynamicTab::Video {
+                            self.load_dynamic_rich(false, cx);
+                        }
+                        return;
+                    }
+                    _ => {}
+                }
+            }
             if self.route == Route::Live && self.active_live.is_some() {
                 if matches!(key, "f" | "F" | "enter") {
                     self.toggle_video_fullscreen(window, cx);
@@ -2097,21 +2414,7 @@ impl PiliApp {
                         return;
                     }
                     "d" | "D" => {
-                        self.show_danmaku = !self.show_danmaku;
-                        self.show_osd_icon(
-                            if self.show_danmaku {
-                                MiuixIcon::DanmakuOn
-                            } else {
-                                MiuixIcon::DanmakuOff
-                            },
-                            if self.show_danmaku {
-                                "弹幕已开启"
-                            } else {
-                                "弹幕已隐藏"
-                            },
-                            None,
-                            cx,
-                        );
+                        self.toggle_danmaku(cx);
                         return;
                     }
                     "w" | "W" => {
