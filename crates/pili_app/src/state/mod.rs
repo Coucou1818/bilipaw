@@ -1545,7 +1545,10 @@ impl PiliApp {
             || sw_video_animating
             || cover_fading
         {
-            window.request_animation_frame();
+            let entity_id = cx.entity_id();
+            window.on_next_frame(move |_, app| {
+                app.notify(entity_id);
+            });
         }
     }
 

@@ -596,7 +596,7 @@ impl PiliApp {
         &mut self,
         is_dynamic: bool,
         ev: &ScrollWheelEvent,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let dy: f32 = ev.delta.pixel_delta(px(28.0)).y.into();
@@ -631,12 +631,13 @@ impl PiliApp {
         }
 
         // Apply buttery 240Hz smooth scroll ONLY for discrete mouse wheels (Lines); keep precision touchpads raw!
+        // NOTE: Never call `window.request_animation_frame()` inside an input event handler — GPUI panics
+        // because `rendered_entity_stack` is empty outside `render()`. `cx.notify()` triggers `render()` -> `on_vsync_frame()`!
         if self.smooth_scroll_240hz && matches!(ev.delta, ScrollDelta::Lines(_)) && max_h > 0.0 {
             let base = target_slot.unwrap_or(cur_y);
             let next = (base + dy * 1.18).clamp(-max_h, 0.0);
             *target_slot = Some(next);
             cx.stop_propagation();
-            window.request_animation_frame();
             cx.notify();
         }
     }

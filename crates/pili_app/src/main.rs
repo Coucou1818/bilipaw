@@ -616,6 +616,12 @@ fn render_command_palette(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl Into
 }
 
 fn main() {
+    std::panic::set_hook(Box::new(|info| {
+        let log_path = crate::theme::storage_dir().join("crash.log");
+        let bt = std::backtrace::Backtrace::force_capture();
+        let _ = std::fs::write(log_path, format!("{info}\n\n{bt}\n"));
+    }));
+
     Application::new().run(|cx: &mut App| {
         cx.bind_keys([
             KeyBinding::new("ctrl-k", ToggleCommandPalette, None),
