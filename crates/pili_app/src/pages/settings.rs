@@ -1145,6 +1145,22 @@ fn render_appearance_settings(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl 
                 ))
                 .child(div().w_full().h(px(1.0)).bg(t.border_subtle))
                 .child(pref_switch_row(
+                    "sw-smooth-240hz",
+                    MiuixIcon::Bolt,
+                    "高刷新率顺滑滚轮插值（适配 120Hz / 240Hz 显示器）",
+                    "对传统分档鼠标滚轮启用原生 VSync 阻尼平滑滑动（触控板保持 1:1 原始手势）",
+                    app.anims.switch_val("sw-smooth-240hz", app.smooth_scroll_240hz),
+                    t,
+                    cx.listener(|this, _, _, cx| {
+                        this.smooth_scroll_240hz = !this.smooth_scroll_240hz;
+                        this.anims
+                            .set_switch("sw-smooth-240hz", this.smooth_scroll_240hz);
+                        this.save_settings();
+                        cx.notify();
+                    }),
+                ))
+                .child(div().w_full().h(px(1.0)).bg(t.border_subtle))
+                .child(pref_switch_row(
                     "sw-hud-pill",
                     MiuixIcon::Info,
                     "播放器右上角实时遥测 HUD",
