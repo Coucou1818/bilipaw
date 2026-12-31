@@ -49,6 +49,8 @@ actions!(
 
 impl Render for PiliApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Step Folme springs, Miuix spinners, 240Hz smooth scroll & Win32 HWND events at native display VSync!
+        self.on_vsync_frame(window, cx);
         // Release replaced GPU frames & evicted covers so VRAM stays flat during long sessions
         for old in self.pending_drop_frames.drain(..) {
             let _ = window.drop_image(old);
