@@ -330,6 +330,21 @@ pub struct PersistedSettings {
     pub anime4k_preset: String,
     #[serde(default = "default_true")]
     pub enable_gpu_danmaku: bool,
+    // PiliPlus / BiliPai Player Interaction, Crisp Danmaku & High-Refresh Feel
+    #[serde(default = "default_true")]
+    pub show_danmaku: bool,
+    #[serde(default = "default_dm_stroke")]
+    pub danmaku_stroke_width: f32,
+    #[serde(default = "default_false")]
+    pub danmaku_bold: bool,
+    #[serde(default = "default_true")]
+    pub click_to_pause: bool,
+    #[serde(default = "default_true")]
+    pub double_click_fullscreen: bool,
+    #[serde(default = "default_controls_hide_secs")]
+    pub controls_auto_hide_secs: u32,
+    #[serde(default = "default_true")]
+    pub smooth_scroll_240hz: bool,
 }
 
 fn default_true() -> bool {
@@ -383,6 +398,12 @@ fn default_dm_opacity() -> f32 {
 fn default_dm_area() -> f32 {
     0.65
 }
+fn default_dm_stroke() -> f32 {
+    1.2
+}
+fn default_controls_hide_secs() -> u32 {
+    3
+}
 
 impl Default for PersistedSettings {
     fn default() -> Self {
@@ -431,6 +452,13 @@ impl Default for PersistedSettings {
             enable_gpu_hwnd: false,
             anime4k_preset: "off".into(),
             enable_gpu_danmaku: true,
+            show_danmaku: true,
+            danmaku_stroke_width: 1.2,
+            danmaku_bold: false,
+            click_to_pause: true,
+            double_click_fullscreen: true,
+            controls_auto_hide_secs: 3,
+            smooth_scroll_240hz: true,
         }
     }
 }

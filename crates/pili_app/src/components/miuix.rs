@@ -1,3 +1,5 @@
+use std::f32::consts::TAU;
+
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 
@@ -266,4 +268,181 @@ pub fn segment_tab(
         .cursor_pointer()
         .on_click(on_click)
         .child(label.into())
+}
+
+/// Official HyperOS 2 Miuix `InfiniteProgressIndicator` (ported directly from
+/// `compose-miuix-ui/miuix ProgressIndicator.kt` + `PullToRefresh.kt`):
+/// Crisp circular outer ring + orbiting solid dot rotating smoothly at 800ms/rev (`240Hz` VSync native!).
+pub fn miuix_infinite_spinner(
+    size_px: f32,
+    color: impl Into<Hsla>,
+    phase_rad: f32,
+) -> Div {
+    let col: Hsla = color.into();
+    div()
+        .w(px(size_px))
+        .h(px(size_px))
+        .flex_shrink_0()
+        .child(
+            canvas(
+                |_, _, _| {},
+                move |bounds, _, window, _| {
+                    let w: f32 = bounds.size.width.into();
+                    let h: f32 = bounds.size.height.into();
+                    let side = w.min(h).max(10.0);
+                    let cx = f32::from(bounds.origin.x) + w * 0.5;
+                    let cy = f32::from(bounds.origin.y) + h * 0.5;
+                    let stroke = (side / 10.5).clamp(1.6, 3.0);
+                    let radius = (side - stroke) * 0.5;
+
+                    // Crisp outer ring drawn as smooth 36-segment vector loop
+                    let mut ring = PathBuilder::stroke(px(stroke));
+                    let segs = 36usize;
+                    for i in 0..=segs {
+                        let a = (i as f32 / segs as f32) * TAU;
+                        let p = point(px(cx + radius * a.cos()), px(cy + radius * a.sin()));
+                        if i == 0 {
+                            ring.move_to(p);
+                        } else {
+                            ring.line_to(p);
+                        }
+                    }
+                    if let Ok(path) = ring.build() {
+                        window.paint_path(path, col);
+                    }
+
+                    // Official Miuix orbiting inner dot (`orbitRadius = radius - 2 * dotRadius`)
+                    let dot_r = (stroke * 0.98).clamp(1.7, 3.2);
+                    let orbit_r = (radius - 2.05 * dot_r).max(1.5);
+                    let dx = cx + orbit_r * phase_rad.cos();
+                    let dy = cy + orbit_r * phase_rad.sin();
+                    window.paint_quad(PaintQuad {
+                        bounds: Bounds {
+                            origin: point(px(dx - dot_r), px(dy - dot_r)),
+                            size: size(px(dot_r * 2.0), px(dot_r * 2.0)),
+                        },
+                        corner_radii: Corners::all(px(dot_r)),
+                        background: col.into(),
+                        border_widths: Edges::default(),
+                        border_color: Hsla::transparent_black(),
+                        border_style: BorderStyle::Solid,
+                    });
+                },
+            )
+            .size_full(),
+        )
+}
+
+/// Official HyperOS 2 Miuix expandable Pull-to-Refresh / Sync Header with Folme spring height & orbiting circle.
+pub fn miuix_refresh_banner(
+    expand: f32,
+    is_loading: bool,
+    label: impl Into<SharedString>,
+    phase_rad: f32,
+    theme: &MiuixTheme,
+) -> Div {
+    let p = expand.clamp(0.0, 1.0);
+    let h = (p * 42.0).max(0.0);
+    div()
+        .w_full()
+        .h(px(h))
+        .overflow_hidden()
+        .opacity(p)
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .h(px(34.0))
+                .px(px(14.0))
+                .rounded(px(17.0))
+                .bg(theme.bg_surface)
+                .border_1()
+                .border_color(theme.border_subtle)
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .child(if is_loading {
+                    miuix_infinite_spinner(18.0, theme.accent_blue, phase_rad).into_any_element()
+                } else {
+                    miuix_icon(MiuixIcon::Check, 15.0, theme.accent_green).into_any_element()
+                })
+                .child(
+                    div()
+                        .text_size(px(12.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(theme.text_secondary)
+                        .child(label.into()),
+                ),
+        )
+}
+
+/// Standardized Infinite-Scroll Footer showing Miuix orbiting circle while loading more or clickable fallback.
+pub fn miuix_load_more_footer(
+    id: &'static str,
+    loading_more: bool,
+    has_more: bool,
+    idle_label: &'static str,
+    phase_rad: f32,
+    theme: &MiuixTheme,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Div {
+    div()
+        .w_full()
+        .pt(px(8.0))
+        .pb(px(12.0))
+        .flex()
+        .justify_center()
+        .child(if loading_more {
+            div()
+                .h(px(36.0))
+                .px(px(18.0))
+                .rounded(px(18.0))
+                .bg(theme.bg_surface)
+                .border_1()
+                .border_color(theme.border_subtle)
+                .flex()
+                .items_center()
+                .gap(px(9.0))
+                .child(miuix_infinite_spinner(18.0, theme.accent_blue, phase_rad))
+                .child(
+                    div()
+                        .text_size(px(12.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(theme.text_secondary)
+                        .child("正在加载更多内容..."),
+                )
+                .into_any_element()
+        } else if has_more {
+            div()
+                .id(id)
+                .h(px(36.0))
+                .px(px(20.0))
+                .rounded(px(12.0))
+                .bg(theme.bg_card)
+                .border_1()
+                .border_color(theme.border_subtle)
+                .hover(|s| s.bg(theme.bg_card_hover).border_color(theme.accent_blue))
+                .active(|s| s.opacity(0.84))
+                .flex()
+                .items_center()
+                .gap(px(7.0))
+                .text_size(px(12.0))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(theme.text_secondary)
+                .cursor_pointer()
+                .on_click(on_click)
+                .child(miuix_icon(MiuixIcon::ChevronDown, 13.5, theme.accent_blue))
+                .child(idle_label)
+                .into_any_element()
+        } else {
+            div()
+                .h(px(28.0))
+                .flex()
+                .items_center()
+                .text_size(px(11.5))
+                .text_color(theme.text_muted)
+                .child("— 已经到底啦 —")
+                .into_any_element()
+        })
 }
