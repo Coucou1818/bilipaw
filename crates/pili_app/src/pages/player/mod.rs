@@ -87,8 +87,18 @@ pub fn render_player_page(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl Into
         None
     };
 
+    let gpu_hwnd_on = app.enable_gpu_hwnd
+        && !app.show_command_palette
+        && !app.show_audio_popover
+        && !app.show_quality_menu
+        && !app.show_login_modal
+        && app.context_menu.is_none()
+        && app.ocr_result_text.is_none()
+        && app.active_bangumi_modal.is_none()
+        && app.lightbox_url.is_none();
+
     let visible_danmaku: Vec<(f32, f32, u32, bool, f32, SharedString)> =
-        if app.show_danmaku && !app.scheduled_danmaku.is_empty() {
+        if app.show_danmaku && !(gpu_hwnd_on && app.enable_gpu_danmaku) && !app.scheduled_danmaku.is_empty() {
             let start_t = (pos_sec - 13.5).max(0.0);
             let start_idx = app
                 .scheduled_danmaku
@@ -216,23 +226,20 @@ pub fn render_player_page(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl Into
                 .overflow_hidden()
                 .bg(rgb(0x000000))
                 .when(!is_vfull, |d| d.border_1().border_color(t.border_subtle))
-                .on_mouse_move(cx.listener(|this, _, _, cx| {
-                    this.notify_player_mouse_move(cx);
+                .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
+                    this.notify_player_mouse_move_at(
+                        ev.position.x.into(),
+                        ev.position.y.into(),
+                        cx,
+                    );
                 }))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, ev: &MouseDownEvent, window, cx| {
-                        this.notify_player_mouse_move(cx);
-                        if this.show_audio_popover || this.show_quality_menu {
-                            this.show_audio_popover = false;
-                            this.show_quality_menu = false;
-                            this.anims.audio_popover.set_target(0.0);
-                            this.anims.quality_popover.set_target(0.0);
-                            cx.notify();
-                            return;
-                        }
                         if ev.click_count >= 2 {
-                            this.toggle_video_fullscreen(window, cx);
+                            this.on_stage_double_click(window, cx);
+                        } else {
+                            this.on_stage_single_click(cx);
                         }
                     }),
                 )
@@ -254,15 +261,6 @@ pub fn render_player_page(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl Into
                 }))
                 // Real libmpv video frame OR cover backdrop (+ native HiDPI render-size sync & optional GPU HWND)
                 .child({
-                    let gpu_hwnd_on = app.enable_gpu_hwnd
-                        && !app.show_command_palette
-                        && !app.show_audio_popover
-                        && !app.show_quality_menu
-                        && !app.show_login_modal
-                        && app.context_menu.is_none()
-                        && app.ocr_result_text.is_none()
-                        && app.active_bangumi_modal.is_none()
-                        && app.lightbox_url.is_none();
                     let mpv_stage = std::sync::Arc::clone(&app.mpv);
                     div()
                         .absolute()
@@ -276,10 +274,11 @@ pub fn render_player_page(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl Into
                                 if gpu_hwnd_on {
                                     let x: f32 = bounds.origin.x.into();
                                     let y: f32 = bounds.origin.y.into();
-                                    let bottom_reserve = if is_vfull && ctrl_alpha <= 0.03 {
-                                        0
+                                    // Clean binary reserve (no per-frame resize churn!): leaves space only while bar is shown
+                                    let bottom_reserve = if ctrl_alpha > 0.05 {
+                                        (104.0 * scale) as i32
                                     } else {
-                                        (72.0 * scale) as i32
+                                        0
                                     };
                                     crate::win_native::sync_video_child_hwnd(
                                         true,
@@ -300,35 +299,48 @@ pub fn render_player_page(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl Into
                         ))
                         .child(img(stage_img).w_full().h_full().object_fit(ObjectFit::Contain))
                 })
-                // Silky 60fps Collision-Free & WebMask-Aware Bilibili Danmaku Overlay
-                .when(app.show_danmaku && !visible_danmaku.is_empty(), |d| {
-                    d.children(visible_danmaku.into_iter().map(
-                        |(top, left_rel, color_rgb, is_merged, alpha, text)| {
-                            let col = if color_rgb == 0 { 0xFFFFFF } else { color_rgb };
-                            div()
-                                .absolute()
-                                .top(px(top))
-                                .left(relative(left_rel))
-                                .whitespace_nowrap()
-                                .opacity(alpha)
-                                .px(px(5.0))
-                                .rounded(px(6.0))
-                                .when(is_merged, |el| {
-                                    el.bg(rgba(0x00000058))
-                                        .border_1()
-                                        .border_color(t.accent_cyan.opacity(0.45))
-                                })
-                                .text_size(px(if is_merged {
-                                    dm_font_px + 1.5
-                                } else {
-                                    dm_font_px
-                                }))
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(rgb(col))
-                                .child(text)
-                        },
-                    ))
-                })
+                // Crisp High-Refresh Collision-Free & WebMask-Aware SW Bilibili Danmaku Overlay
+                .when(
+                    app.show_danmaku
+                        && !(gpu_hwnd_on && app.enable_gpu_danmaku)
+                        && !visible_danmaku.is_empty(),
+                    |d| {
+                        let dm_weight = if app.danmaku_prefs.bold {
+                            FontWeight::BOLD
+                        } else {
+                            FontWeight::SEMIBOLD
+                        };
+                        let has_stroke = app.danmaku_prefs.stroke_width > 0.1;
+                        d.children(visible_danmaku.into_iter().map(
+                            move |(top, left_rel, color_rgb, is_merged, alpha, text)| {
+                                let col = if color_rgb == 0 { 0xFFFFFF } else { color_rgb };
+                                div()
+                                    .absolute()
+                                    .top(px(top))
+                                    .left(relative(left_rel))
+                                    .whitespace_nowrap()
+                                    .opacity(alpha)
+                                    .px(px(6.0))
+                                    .py(px(1.0))
+                                    .rounded(px(6.0))
+                                    .when(is_merged, |el| {
+                                        el.bg(rgba(0x00000072))
+                                            .border_1()
+                                            .border_color(t.accent_cyan.opacity(0.45))
+                                    })
+                                    .when(!is_merged && has_stroke, |el| el.bg(rgba(0x00000044)))
+                                    .text_size(px(if is_merged {
+                                        dm_font_px + 1.5
+                                    } else {
+                                        dm_font_px
+                                    }))
+                                    .font_weight(dm_weight)
+                                    .text_color(rgb(col))
+                                    .child(text)
+                            },
+                        ))
+                    },
+                )
                 // Auto-Hide Top Floating Title & Mini-Player Restore Pill
                 .when(ctrl_alpha > 0.03, |d| {
                     d.child(
@@ -587,11 +599,8 @@ pub fn render_player_page(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl Into
                             .flex()
                             .flex_col()
                             .gap(px(0.0))
-                            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                            .on_hover(cx.listener(|this, hovered: &bool, _, _| {
                                 this.controls_hovering = *hovered;
-                                if *hovered {
-                                    this.notify_player_mouse_move(cx);
-                                }
                             }))
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             // VideoShot Hover Thumbnail Preview Card anchored above progress bar!
@@ -925,8 +934,7 @@ pub fn render_player_page(app: &PiliApp, cx: &mut Context<PiliApp>) -> impl Into
                                                         app.show_danmaku,
                                                         t.accent_blue,
                                                         cx.listener(|this, _, _, cx| {
-                                                            this.show_danmaku = !this.show_danmaku;
-                                                            cx.notify();
+                                                            this.toggle_danmaku(cx);
                                                         }),
                                                     ))
                                                     .when(!app.mini_player_mode, |el| {
