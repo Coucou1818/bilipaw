@@ -23,29 +23,42 @@ use windows::Media::{
 use windows::Storage::Streams::DataWriter;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MonitorFromWindow, HBRUSH, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    GetMonitorInfoW, MonitorFromWindow, RedrawWindow, HBRUSH, MONITORINFO,
+    MONITOR_DEFAULTTONEAREST, RDW_INVALIDATE,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
 use windows::Win32::System::WinRT::{
     ISystemMediaTransportControlsInterop, RoInitialize, RO_INIT_MULTITHREADED,
 };
+use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows::Win32::UI::Shell::{
     DefSubclassProc, SetWindowSubclass, Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP,
     NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    DispatchMessageW, GetCursorPos, GetMessageW, GetWindowPlacement, GetWindowRect, IsZoomed,
-    LoadIconW, PostMessageW, RegisterClassW, SetForegroundWindow, SetWindowPlacement, SetWindowPos,
-    ShowWindow, TrackPopupMenu, TranslateMessage, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT,
-    HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, HWND_NOTOPMOST, HWND_TOPMOST,
-    IDI_APPLICATION, MF_SEPARATOR, MF_STRING, MINMAXINFO, MSG, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_RESTORE, SW_SHOW, TPM_NONOTIFY, TPM_RETURNCMD,
-    TPM_RIGHTBUTTON, WINDOWPLACEMENT, WM_APP, WM_COMMAND, WM_GETMINMAXINFO, WM_LBUTTONDBLCLK,
-    WM_NCHITTEST, WM_QUIT, WM_RBUTTONUP, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
-    WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+    AppendMenuW, CreateIconFromResourceEx, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
+    DestroyMenu, DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW, GetSystemMetrics,
+    GetWindowPlacement, GetWindowRect, IsZoomed, LoadIconW, LookupIconIdFromDirectoryEx,
+    PostMessageW, RegisterClassW, SendMessageW, SetForegroundWindow, SetWindowPlacement,
+    SetWindowPos, ShowWindow, TrackPopupMenu, TranslateMessage, CS_DBLCLKS, HICON, HTBOTTOM,
+    HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT,
+    HWND_NOTOPMOST, HWND_TOPMOST, ICON_BIG, ICON_SMALL, IDI_APPLICATION, LR_DEFAULTCOLOR,
+    MF_SEPARATOR, MF_STRING, MINMAXINFO, MSG, SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_RESTORE, SW_SHOW,
+    TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, WINDOWPLACEMENT, WM_APP, WM_COMMAND,
+    WM_GETMINMAXINFO, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_NCHITTEST, WM_QUIT, WM_RBUTTONUP, WM_SETICON, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN,
+    WS_CLIPSIBLINGS, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
 };
+
+#[link(name = "winmm")]
+extern "system" {
+    fn timeBeginPeriod(u_period: u32) -> u32;
+    fn timeEndPeriod(u_period: u32) -> u32;
+}
+
+const APP_ICO_BYTES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/bilipaw.ico"));
 
 const WM_TRAY_ICON: u32 = WM_APP + 0x41;
 const CMD_TRAY_SHOW: usize = 1001;
@@ -57,7 +70,7 @@ const CMD_TRAY_QUIT: usize = 1006;
 
 const AERO_SUBCLASS_ID: usize = 0x5049_4C49;
 
-/// Commands delivered from the Windows tray menu or SMTC hardware media keys into `PiliApp`.
+/// Commands delivered from the Windows tray menu, SMTC keys, or GPU child video HWND into `PiliApp`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NativeCommand {
     ShowWindow,
@@ -68,6 +81,10 @@ pub enum NativeCommand {
     Prev,
     OpenListenMode,
     QuitApp,
+    StageSingleClick,
+    StageDoubleClick,
+    StageMouseMove,
+    StageWheelDelta(i16),
 }
 
 static MAIN_HWND: AtomicIsize = AtomicIsize::new(0);
@@ -75,6 +92,7 @@ static CHILD_VIDEO_HWND: AtomicIsize = AtomicIsize::new(0);
 static TRAY_HWND: AtomicIsize = AtomicIsize::new(0);
 static SUBCLASS_INSTALLED: AtomicBool = AtomicBool::new(false);
 static TRAY_STARTED: AtomicBool = AtomicBool::new(false);
+static TIMER_PERIOD_SET: AtomicBool = AtomicBool::new(false);
 static FULLSCREEN_HINT: AtomicBool = AtomicBool::new(false);
 
 pub fn set_fullscreen_hint(enabled: bool) {
@@ -82,9 +100,115 @@ pub fn set_fullscreen_hint(enabled: bool) {
 }
 static SAVED_PLACEMENT: Mutex<Option<(RECT, bool)>> = Mutex::new(None);
 static LAST_CHILD_BOUNDS: Mutex<(bool, i32, i32, i32, i32)> = Mutex::new((false, 0, 0, 0, 0));
+static LAST_CHILD_CURSOR: Mutex<Option<(i32, i32)>> = Mutex::new(None);
 static CMD_QUEUE: OnceLock<Mutex<VecDeque<NativeCommand>>> = OnceLock::new();
 static SMTC_STATE: OnceLock<Mutex<Option<SmtcHandle>>> = OnceLock::new();
 static SMTC_LAST: Mutex<(String, String, bool, bool)> = Mutex::new((String::new(), String::new(), false, false));
+
+/// Requests 1ms Windows multimedia timer resolution so 120Hz/240Hz VSync & sleeps never stall at 15.6ms (50Hz).
+pub fn enable_high_res_timer() {
+    if !TIMER_PERIOD_SET.swap(true, Ordering::AcqRel) {
+        unsafe {
+            let _ = timeBeginPeriod(1);
+        }
+    }
+}
+
+pub fn disable_high_res_timer() {
+    if TIMER_PERIOD_SET.swap(false, Ordering::AcqRel) {
+        unsafe {
+            let _ = timeEndPeriod(1);
+        }
+    }
+}
+
+/// Loads a crisp HiDPI `HICON` directly from embedded multi-resolution `bilipaw.ico` bytes.
+fn load_embedded_hicon(width: i32, height: i32) -> Option<HICON> {
+    if APP_ICO_BYTES.len() < 22 {
+        return None;
+    }
+    let count = u16::from_le_bytes([APP_ICO_BYTES[4], APP_ICO_BYTES[5]]) as usize;
+    if count == 0 || APP_ICO_BYTES.len() < 6 + count * 16 {
+        return None;
+    }
+    // Build GRPICONDIR in memory (14-byte entries referencing 1-based IDs) to use LookupIconIdFromDirectoryEx,
+    // or directly select the closest matching frame >= target size.
+    let target = width.max(height).max(16);
+    let mut best_idx = 0usize;
+    let mut best_score = i32::MAX;
+    for i in 0..count {
+        let base = 6 + i * 16;
+        let w = if APP_ICO_BYTES[base] == 0 {
+            256
+        } else {
+            APP_ICO_BYTES[base] as i32
+        };
+        let score = if w >= target {
+            w - target
+        } else {
+            1000 + (target - w)
+        };
+        if score < best_score {
+            best_score = score;
+            best_idx = i;
+        }
+    }
+    let base = 6 + best_idx * 16;
+    let bytes_in_res = u32::from_le_bytes([
+        APP_ICO_BYTES[base + 8],
+        APP_ICO_BYTES[base + 9],
+        APP_ICO_BYTES[base + 10],
+        APP_ICO_BYTES[base + 11],
+    ]) as usize;
+    let img_offset = u32::from_le_bytes([
+        APP_ICO_BYTES[base + 12],
+        APP_ICO_BYTES[base + 13],
+        APP_ICO_BYTES[base + 14],
+        APP_ICO_BYTES[base + 15],
+    ]) as usize;
+    let end = img_offset.saturating_add(bytes_in_res);
+    if end > APP_ICO_BYTES.len() || bytes_in_res == 0 {
+        return None;
+    }
+    let slice = &APP_ICO_BYTES[img_offset..end];
+    let _keep_lookup = LookupIconIdFromDirectoryEx;
+    unsafe {
+        CreateIconFromResourceEx(
+            slice,
+            true,
+            0x00030000,
+            width.max(16),
+            height.max(16),
+            LR_DEFAULTCOLOR,
+        )
+        .ok()
+    }
+}
+
+/// Applies embedded BiliPaw big + small icons directly to the GPUI main window & taskbar button.
+fn apply_window_icons(hwnd: HWND) {
+    unsafe {
+        let big_w = GetSystemMetrics(SM_CXICON).max(32);
+        let big_h = GetSystemMetrics(SM_CYICON).max(32);
+        let sm_w = GetSystemMetrics(SM_CXSMICON).max(16);
+        let sm_h = GetSystemMetrics(SM_CYSMICON).max(16);
+        if let Some(big) = load_embedded_hicon(big_w, big_h) {
+            let _ = SendMessageW(hwnd, WM_SETICON, Some(WPARAM(ICON_BIG as usize)), Some(LPARAM(big.0 as isize)));
+        }
+        if let Some(small) = load_embedded_hicon(sm_w, sm_h) {
+            let _ = SendMessageW(hwnd, WM_SETICON, Some(WPARAM(ICON_SMALL as usize)), Some(LPARAM(small.0 as isize)));
+        }
+    }
+}
+
+fn wake_main_window() {
+    let raw = main_hwnd();
+    if raw != 0 {
+        unsafe {
+            let _ = RedrawWindow(Some(HWND(raw as *mut _)), None, None, RDW_INVALIDATE);
+        }
+    }
+}
 
 struct SmtcHandle {
     controls: SystemMediaTransportControls,
@@ -99,9 +223,14 @@ fn cmd_queue() -> &'static Mutex<VecDeque<NativeCommand>> {
 
 fn push_cmd(cmd: NativeCommand) {
     cmd_queue().lock().push_back(cmd);
+    wake_main_window();
 }
 
-/// Drains queued native events (tray menu clicks, SMTC media key presses) on the GPUI tick thread.
+pub fn has_pending_commands() -> bool {
+    !cmd_queue().lock().is_empty()
+}
+
+/// Drains queued native events (tray menu clicks, SMTC media keys, GPU HWND stage clicks) on the GPUI thread.
 pub fn drain_commands() -> Vec<NativeCommand> {
     let mut q = cmd_queue().lock();
     q.drain(..).collect()
@@ -129,12 +258,14 @@ pub fn is_system_light_theme() -> bool {
     }
 }
 
-/// Stores the main GPUI window `HWND` and optionally installs Aero Snap + Tray + SMTC.
+/// Stores the main GPUI window `HWND`, installs embedded BiliPaw icons, 1ms timer, Aero Snap, Tray & SMTC.
 pub fn register_main_hwnd(hwnd_raw: isize, enable_aero_snap: bool) {
     if hwnd_raw == 0 {
         return;
     }
+    enable_high_res_timer();
     MAIN_HWND.store(hwnd_raw, Ordering::Release);
+    apply_window_icons(HWND(hwnd_raw as *mut _));
     if enable_aero_snap {
         install_aero_snap(hwnd_raw);
     }
@@ -366,14 +497,18 @@ fn ensure_tray_thread() {
                 return;
             };
             TRAY_HWND.store(hwnd.0 as isize, Ordering::Release);
-
+            let tray_icon = load_embedded_hicon(
+                GetSystemMetrics(SM_CXSMICON).max(16),
+                GetSystemMetrics(SM_CYSMICON).max(16),
+            )
+            .unwrap_or_else(|| LoadIconW(None, IDI_APPLICATION).unwrap_or_default());
             let mut nid = NOTIFYICONDATAW {
                 cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
                 hWnd: hwnd,
                 uID: 1,
                 uFlags: NIF_ICON | NIF_MESSAGE | NIF_TIP,
                 uCallbackMessage: WM_TRAY_ICON,
-                hIcon: LoadIconW(None, IDI_APPLICATION).unwrap_or_default(),
+                hIcon: tray_icon,
                 ..Default::default()
             };
             set_nid_tip(&mut nid, "BiliPaw — Rust + GPUI");
@@ -419,6 +554,7 @@ pub fn update_tray_tooltip(text: &str) {
 }
 
 pub fn shutdown_tray() {
+    disable_high_res_timer();
     let raw = TRAY_HWND.swap(0, Ordering::AcqRel);
     if raw != 0 {
         unsafe {
@@ -600,6 +736,7 @@ pub fn ensure_video_child_hwnd() -> Option<isize> {
         let hinst = GetModuleHandleW(None).unwrap_or_default();
         let class_name = w!("BiliPawMpvChildClass");
         let wc = WNDCLASSW {
+            style: CS_DBLCLKS,
             lpfnWndProc: Some(video_child_wnd_proc),
             hInstance: hinst.into(),
             lpszClassName: class_name,
@@ -720,13 +857,56 @@ pub fn recognize_bgra_ocr(width: u32, height: u32, bgra: &[u8]) -> Result<String
     }
 }
 
-/// Ensures unused imports warnings never appear if future extensions call `WS_VISIBLE`.
+/// Forwards real mouse clicks, double-clicks, wheel volume, and >=5px real cursor moves from the
+/// D3D11 zero-copy video child HWND back into GPUI while keeping keyboard focus on the main window.
 unsafe extern "system" fn video_child_wnd_proc(
     hwnd: HWND,
     msg: u32,
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
+    match msg {
+        WM_LBUTTONDOWN => {
+            let parent = main_hwnd();
+            if parent != 0 {
+                let _ = SetFocus(Some(HWND(parent as *mut _)));
+            }
+            push_cmd(NativeCommand::StageSingleClick);
+            return LRESULT(0);
+        }
+        WM_LBUTTONDBLCLK => {
+            let parent = main_hwnd();
+            if parent != 0 {
+                let _ = SetFocus(Some(HWND(parent as *mut _)));
+            }
+            push_cmd(NativeCommand::StageDoubleClick);
+            return LRESULT(0);
+        }
+        WM_MOUSEMOVE => {
+            let mut pt = POINT::default();
+            if GetCursorPos(&mut pt).is_ok() {
+                let mut guard = LAST_CHILD_CURSOR.lock();
+                let moved = match *guard {
+                    Some((lx, ly)) => (pt.x - lx).abs() + (pt.y - ly).abs() >= 5,
+                    None => true,
+                };
+                if moved {
+                    *guard = Some((pt.x, pt.y));
+                    drop(guard);
+                    push_cmd(NativeCommand::StageMouseMove);
+                }
+            }
+            return LRESULT(0);
+        }
+        WM_MOUSEWHEEL => {
+            let delta = ((wparam.0 >> 16) & 0xFFFF) as u16 as i16;
+            if delta != 0 {
+                push_cmd(NativeCommand::StageWheelDelta(delta));
+            }
+            return LRESULT(0);
+        }
+        _ => {}
+    }
     DefWindowProcW(hwnd, msg, wparam, lparam)
 }
 
