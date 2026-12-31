@@ -497,6 +497,7 @@ fn ensure_tray_thread() {
                 return;
             };
             TRAY_HWND.store(hwnd.0 as isize, Ordering::Release);
+
             let tray_icon = load_embedded_hicon(
                 GetSystemMetrics(SM_CXSMICON).max(16),
                 GetSystemMetrics(SM_CYSMICON).max(16),
